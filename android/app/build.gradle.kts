@@ -116,7 +116,14 @@ val buildRustArm64 by tasks.registering(Exec::class) {
     doLast {
         val targetJniDir = file("src/main/jniLibs/arm64-v8a")
         targetJniDir.mkdirs()
-        rustArm64Lib.copyTo(File(targetJniDir, "libytm_ffi.so"), overwrite = true)
+        val packagedLib = File(targetJniDir, "libytm_ffi.so")
+        rustArm64Lib.copyTo(packagedLib, overwrite = true)
+        val llvmStrip = File(ndkToolchainBin, "llvm-strip.exe")
+        if (llvmStrip.isFile) {
+            exec {
+                commandLine(llvmStrip.absolutePath, "--strip-unneeded", packagedLib.absolutePath)
+            }
+        }
     }
 }
 
@@ -149,14 +156,14 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.ytma.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.ytma.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.5"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -202,16 +209,22 @@ android {
         buildConfig = false
     }
 
+    androidResources {
+        localeFilters += listOf("es", "en")
+    }
+
     sourceSets {
         getByName("main").java.srcDir(uniffiOutputDir)
     }
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "DebugProbesKt.bin"
+            excludes += "kotlin/**.kotlin_builtins"
         }
     }
 }
@@ -246,6 +259,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kyant.backdrop)
 
     // @aar obligatorio para empaquetar libjnidispatch.so en el APK.
     implementation("net.java.dev.jna:jna:5.15.0@aar")

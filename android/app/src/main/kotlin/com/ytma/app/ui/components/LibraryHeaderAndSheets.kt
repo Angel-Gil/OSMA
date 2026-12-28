@@ -21,22 +21,36 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.ytma.app.R
 import com.ytma.app.constants.PlaybackConstants
+import com.ytma.app.domain.model.AccentColorPreset
 import com.ytma.app.domain.model.AmbientIntensity
+import com.ytma.app.domain.model.AppVisualStyle
 import com.ytma.app.domain.model.ArtworkCandidates
 import com.ytma.app.domain.model.AudioQuality
+import com.ytma.app.domain.model.CornerStyle
 import com.ytma.app.domain.model.PlayerBackdropStyle
 import com.ytma.app.domain.model.RefreshRatePreference
+import com.ytma.app.domain.model.TextScalePreference
+import com.ytma.app.domain.model.ThemeSurfaceMode
 import com.ytma.app.ui.state.LibraryUiState
 
 /**
@@ -68,22 +82,51 @@ fun AccountSettingsSheet(
     onToggleVisualizer: (Boolean) -> Unit = {},
     onToggleAmoledTheme: (Boolean) -> Unit = {},
     onSelectAmbientIntensity: (AmbientIntensity) -> Unit = {},
+    onSelectVisualStyle: (AppVisualStyle) -> Unit = {},
+    onSelectSurfaceMode: (ThemeSurfaceMode) -> Unit = {},
+    onSelectAccentPreset: (AccentColorPreset) -> Unit = {},
+    onSelectCornerStyle: (CornerStyle) -> Unit = {},
+    onSelectTextScale: (TextScalePreference) -> Unit = {},
     volumeNormEnabled: Boolean = true,
     onExportBackupClick: () -> Unit = {},
     onImportBackupClick: () -> Unit = {},
+    onImportPlaylistClick: () -> Unit = {},
+    onToggleWeeklyBackup: (Boolean) -> Unit = {},
+    onChooseWeeklyBackupFolder: () -> Unit = {},
+    onRunWeeklyBackupNow: () -> Unit = {},
+    onToggleListenBrainz: (Boolean) -> Unit = {},
+    onSaveListenBrainzToken: (String) -> Unit = {},
+    onClearListenBrainzToken: () -> Unit = {},
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var settingsQuery by remember { mutableStateOf("") }
+    var listenBrainzTokenInput by remember { mutableStateOf("") }
+    val normalizedQuery = settingsQuery.trim().lowercase()
+    fun matchesSetting(vararg keywords: String): Boolean =
+        normalizedQuery.isEmpty() || keywords.any { it.contains(normalizedQuery) }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         ) {
-            AccountSection(uiState, onSignInClick, onSignOutClick, onDismiss)
-            HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+            OutlinedTextField(
+                value = settingsQuery,
+                onValueChange = { settingsQuery = it },
+                placeholder = { Text("Buscar ajuste (ej. AMOLED, Wi-Fi, respaldo)…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            if (matchesSetting("cuenta", "google", "sesion", "sesión", "perfil", "login")) {
+                AccountSection(uiState, onSignInClick, onSignOutClick, onDismiss)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+            }
 
+            if (matchesSetting("descarga", "carpeta", "mp3", "m4a", "calidad", "ecualizador", "eq", "audio", "flac")) {
             Text(stringResource(R.string.downloads_folder_title), style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -134,55 +177,27 @@ fun AccountSettingsSheet(
             ) {
                 Text(stringResource(R.string.open_equalizer))
             }
-
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-            Text("Pantalla y Efectos Visuales", style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(6.dp))
-            Text("Tasa de refresco", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RefreshRatePreference.entries.forEach { pref ->
-                    FilterChip(
-                        selected = uiState.refreshRatePreference == pref,
-                        onClick = { onSelectRefreshRate(pref) },
-                        label = { Text(pref.labelEs) }
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text("Fondo del reproductor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerBackdropStyle.entries.forEach { style ->
-                    FilterChip(
-                        selected = uiState.backdropStyle == style,
-                        onClick = { onSelectBackdropStyle(style) },
-                        label = { Text(style.labelEs) }
-                    )
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Cover pulsante al beat / bass", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = uiState.beatPulseEnabled, onCheckedChange = onToggleBeatPulse)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Visualizador de ondas en reproductor", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = uiState.visualizerEnabled, onCheckedChange = onToggleVisualizer)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Tema negro puro AMOLED (toda la app)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = uiState.amoledThemeEnabled, onCheckedChange = onToggleAmoledTheme)
-            }
-            Text("Intensidad ambiental", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AmbientIntensity.entries.forEach { level ->
-                    FilterChip(
-                        selected = uiState.ambientIntensity == level,
-                        onClick = { onSelectAmbientIntensity(level) },
-                        label = { Text(level.labelEs) }
-                    )
-                }
             }
 
+            if (matchesSetting("apariencia", "tema", "amoled", "material", "liquid", "glass", "color", "acento", "esquina", "texto", "120", "hz", "refresco", "aurora", "beat", "visualizador", "ambiental", "claro", "oscuro")) {
+            AppearanceSettingsSection(
+                uiState = uiState,
+                onSelectVisualStyle = onSelectVisualStyle,
+                onSelectSurfaceMode = onSelectSurfaceMode,
+                onSelectAccentPreset = onSelectAccentPreset,
+                onSelectCornerStyle = onSelectCornerStyle,
+                onSelectTextScale = onSelectTextScale,
+                onSelectRefreshRate = onSelectRefreshRate,
+                onSelectBackdropStyle = onSelectBackdropStyle,
+                onToggleBeatPulse = onToggleBeatPulse,
+                onToggleVisualizer = onToggleVisualizer,
+                onSelectAmbientIntensity = onSelectAmbientIntensity
+            )
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            }
+
+            if (matchesSetting("oled", "amoled", "quemado", "pantalla", "protector")) {
             Text(stringResource(R.string.oled_section_title), style = MaterialTheme.typography.titleMedium)
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -212,6 +227,8 @@ fun AccountSettingsSheet(
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            }
+            if (matchesSetting("sponsorblock", "wifi", "wi-fi", "bluetooth", "audifonos", "audífonos", "volumen", "normalizar", "autoplay", "cola")) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(R.string.sponsorblock_toggle),
@@ -253,7 +270,69 @@ fun AccountSettingsSheet(
                 Switch(checked = uiState.autoplayEnabled, onCheckedChange = onToggleAutoplay)
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-            Text("Respaldo de biblioteca local", style = MaterialTheme.typography.titleMedium)
+            }
+            if (matchesSetting("listenbrainz", "scrobble", "scrobbling", "historial", "token", "lastfm")) {
+                Text("ListenBrainz (Scrobbling opcional)", style = MaterialTheme.typography.titleMedium)
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Enviar canciones escuchadas", style = MaterialTheme.typography.bodyMedium)
+                        val accountLabel = when {
+                            uiState.listenBrainzHasToken && !uiState.listenBrainzUsername.isNullOrBlank() ->
+                                "Conectado como @${uiState.listenBrainzUsername}"
+                            uiState.listenBrainzHasToken -> "Token guardado (cifrado)"
+                            else -> "Sin configurar · Token cifrado con Keystore"
+                        }
+                        Text(
+                            text = accountLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = uiState.listenBrainzEnabled,
+                        onCheckedChange = onToggleListenBrainz,
+                        enabled = uiState.listenBrainzHasToken || uiState.listenBrainzEnabled
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = listenBrainzTokenInput,
+                    onValueChange = { listenBrainzTokenInput = it },
+                    placeholder = { Text("Pega tu User Token de ListenBrainz") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            onSaveListenBrainzToken(listenBrainzTokenInput)
+                            listenBrainzTokenInput = ""
+                        },
+                        enabled = !uiState.isValidatingListenBrainz && listenBrainzTokenInput.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (uiState.isValidatingListenBrainz) "Validando…" else "Validar y guardar")
+                    }
+                    if (uiState.listenBrainzHasToken) {
+                        OutlinedButton(onClick = onClearListenBrainzToken) {
+                            Text("Borrar")
+                        }
+                    }
+                }
+                uiState.listenBrainzStatus?.let { status ->
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            }
+            if (matchesSetting("respaldo", "backup", "json", "semanal", "importar", "playlist", "m3u", "csv", "spotify", "actualizacion", "actualización", "version", "versión")) {
+            Text("Respaldo e importación", style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = { onDismiss(); onExportBackupClick() }, modifier = Modifier.weight(1f)) {
@@ -263,12 +342,42 @@ fun AccountSettingsSheet(
                     Text("Importar .json")
                 }
             }
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedButton(onClick = { onDismiss(); onImportPlaylistClick() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Importar playlist (M3U / CSV / Spotify)")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Respaldo automático semanal", style = MaterialTheme.typography.bodyMedium)
+                    val dateLabel = if (uiState.lastWeeklyBackupMs > 0L) {
+                        SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(uiState.lastWeeklyBackupMs))
+                    } else {
+                        "Aún no ejecutado"
+                    }
+                    Text(
+                        text = "${uiState.weeklyBackupFolderLabel} · Último: $dateLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = uiState.weeklyBackupEnabled, onCheckedChange = onToggleWeeklyBackup)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onChooseWeeklyBackupFolder, modifier = Modifier.weight(1f)) {
+                    Text("Carpeta semanal")
+                }
+                OutlinedButton(onClick = onRunWeeklyBackupNow, modifier = Modifier.weight(1f)) {
+                    Text("Respaldar ahora")
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
                 onClick = { onDismiss(); onCheckUpdatesClick() },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("${stringResource(R.string.check_updates_action)} (v$appVersionName)")
+            }
             }
             Spacer(modifier = Modifier.height(22.dp))
         }

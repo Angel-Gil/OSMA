@@ -6,18 +6,35 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ytma.app.data.auth.SecureSessionStore
 import com.ytma.app.data.repository.MusicRepository
+import com.ytma.app.data.scrobble.ListenBrainzScrobbler
+import com.ytma.app.domain.model.AccentColorPreset
 import com.ytma.app.domain.model.AccountProfile
 import com.ytma.app.domain.model.AmbientIntensity
+import com.ytma.app.domain.model.AppVisualStyle
 import com.ytma.app.domain.model.AudioQuality
 import com.ytma.app.domain.model.BackupImportSummary
 import com.ytma.app.domain.model.CollectionSummary
+import com.ytma.app.domain.model.CornerStyle
 import com.ytma.app.domain.model.DownloadFormat
+import com.ytma.app.domain.model.FolderFilterMode
+import com.ytma.app.domain.model.ImportedTrackEntry
 import com.ytma.app.domain.model.LibraryTab
+import com.ytma.app.domain.model.LocalAudioItem
+import com.ytma.app.domain.model.LocalFolderFilterConfig
+import com.ytma.app.domain.model.LocalFolderSummary
+import com.ytma.app.domain.model.LocalLibraryFilter
 import com.ytma.app.domain.model.LocalPlaylist
 import com.ytma.app.domain.model.PlayerBackdropStyle
+import com.ytma.app.domain.model.PlayerColorSource
+import com.ytma.app.domain.model.PlaylistMatchItem
+import com.ytma.app.domain.model.PlaylistTransferCodec
 import com.ytma.app.domain.model.RecapSummary
 import com.ytma.app.domain.model.RefreshRatePreference
+import com.ytma.app.domain.model.SearchFilter
+import com.ytma.app.domain.model.TextScalePreference
+import com.ytma.app.domain.model.ThemeSurfaceMode
 import com.ytma.app.domain.model.Track
+import com.ytma.app.data.playback.WeeklyBackupManager
 import com.ytma.app.media.AudioOfflineStore
 import com.ytma.app.media.DeviceAudioScanner
 import com.ytma.app.media.DownloadStorageTarget
@@ -35,6 +52,7 @@ data class LibraryUiState(
     val profile: AccountProfile? = null,
     val selectedTab: LibraryTab = LibraryTab.LIKED,
     val preferredQuality: AudioQuality = AudioQuality.HIGH,
+    val downloadQuality: AudioQuality = AudioQuality.HIGH,
     val preferredFormat: DownloadFormat = DownloadFormat.MP3,
     val alwaysUseDownloadOptions: Boolean = false,
     val downloadTreeUri: String? = null,
@@ -48,13 +66,32 @@ data class LibraryUiState(
     val backdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.FLUID_AURORA,
     val beatPulseEnabled: Boolean = true,
     val visualizerEnabled: Boolean = false,
+    val visualStyle: AppVisualStyle = AppVisualStyle.YTMA_AMOLED,
+    val surfaceMode: ThemeSurfaceMode = ThemeSurfaceMode.DARK,
+    val accentPreset: AccentColorPreset = AccentColorPreset.RED,
+    val playerColorSource: PlayerColorSource = PlayerColorSource.ALBUM_ART,
+    val cornerStyle: CornerStyle = CornerStyle.NORMAL,
+    val textScale: TextScalePreference = TextScalePreference.NORMAL,
     val amoledThemeEnabled: Boolean = false,
     val ambientIntensity: AmbientIntensity = AmbientIntensity.VIBRANT,
     val autoplayEnabled: Boolean = true,
     val isLoading: Boolean = false,
     val historyTracks: List<Track> = emptyList(),
     val likedTracks: List<Track> = emptyList(),
+    val allLocalAudioItems: List<LocalAudioItem> = emptyList(),
+    val localAudioItems: List<LocalAudioItem> = emptyList(),
+    val localFolders: List<LocalFolderSummary> = emptyList(),
+    val localFolderFilter: LocalFolderFilterConfig = LocalFolderFilterConfig(),
+    val hasScannedDevice: Boolean = false,
     val deviceTracks: List<Track> = emptyList(),
+    val weeklyBackupEnabled: Boolean = false,
+    val weeklyBackupFolderLabel: String = "Sin carpeta elegida",
+    val lastWeeklyBackupMs: Long = 0L,
+    val listenBrainzEnabled: Boolean = false,
+    val listenBrainzUsername: String? = null,
+    val listenBrainzHasToken: Boolean = false,
+    val listenBrainzStatus: String? = null,
+    val isValidatingListenBrainz: Boolean = false,
     val localPlaylists: List<LocalPlaylist> = emptyList(),
     val savedPlaylists: List<CollectionSummary> = emptyList(),
     val savedAlbums: List<CollectionSummary> = emptyList(),
@@ -74,6 +111,7 @@ class LibraryViewModel(
         LibraryUiState(
             isSignedIn = repository.isSignedIn(),
             preferredQuality = sessionStore.getPreferredQuality(),
+            downloadQuality = sessionStore.getDownloadQuality(),
             preferredFormat = sessionStore.getPreferredDownloadFormat(),
             alwaysUseDownloadOptions = sessionStore.isAlwaysUseDownloadOptions(),
             downloadTreeUri = sessionStore.getDownloadTreeUri(),
@@ -87,9 +125,24 @@ class LibraryViewModel(
             backdropStyle = sessionStore.getBackdropStyle(),
             beatPulseEnabled = sessionStore.isBeatPulseEnabled(),
             visualizerEnabled = sessionStore.isVisualizerEnabled(),
-            amoledThemeEnabled = sessionStore.isAmoledThemeEnabled(),
+            visualStyle = sessionStore.getAppVisualStyle(),
+            surfaceMode = sessionStore.getThemeSurfaceMode(),
+            accentPreset = sessionStore.getAccentColorPreset(),
+            playerColorSource = sessionStore.getPlayerColorSource(),
+            cornerStyle = sessionStore.getCornerStyle(),
+            textScale = sessionStore.getTextScalePreference(),
+            amoledThemeEnabled = sessionStore.getThemeSurfaceMode() == ThemeSurfaceMode.AMOLED,
             ambientIntensity = sessionStore.getAmbientIntensity(),
-            autoplayEnabled = sessionStore.isAutoplayEnabled()
+            autoplayEnabled = sessionStore.isAutoplayEnabled(),
+            localFolderFilter = sessionStore.getLocalFolderFilterConfig(),
+            weeklyBackupEnabled = sessionStore.isWeeklyBackupEnabled(),
+            weeklyBackupFolderLabel = sessionStore.getWeeklyBackupTreeUri()?.let {
+                DownloadStorageTarget.describeTargetFolder(it)
+            } ?: "Sin carpeta elegida",
+            lastWeeklyBackupMs = sessionStore.getLastWeeklyBackupMs(),
+            listenBrainzEnabled = sessionStore.isListenBrainzEnabled(),
+            listenBrainzUsername = sessionStore.getListenBrainzUsername(),
+            listenBrainzHasToken = !sessionStore.loadListenBrainzToken().isNullOrBlank()
         )
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -111,14 +164,28 @@ class LibraryViewModel(
         _uiState.update { it.copy(preferredQuality = quality) }
     }
 
+    fun setStreamingQuality(quality: AudioQuality) {
+        setPreferredQuality(quality)
+    }
+
+    fun setDownloadQuality(quality: AudioQuality) {
+        sessionStore.setDownloadQuality(quality)
+        _uiState.update { it.copy(downloadQuality = quality) }
+    }
+
+    fun setPreferredDownloadFormat(format: DownloadFormat) {
+        sessionStore.setPreferredDownloadFormat(format)
+        _uiState.update { it.copy(preferredFormat = format) }
+    }
+
     fun setDownloadPreferences(format: DownloadFormat, quality: AudioQuality, alwaysUse: Boolean) {
         sessionStore.setPreferredDownloadFormat(format)
-        sessionStore.setPreferredQuality(quality)
+        sessionStore.setDownloadQuality(quality)
         sessionStore.setAlwaysUseDownloadOptions(alwaysUse)
         _uiState.update {
             it.copy(
                 preferredFormat = format,
-                preferredQuality = quality,
+                downloadQuality = quality,
                 alwaysUseDownloadOptions = alwaysUse
             )
         }
@@ -159,6 +226,36 @@ class LibraryViewModel(
         _uiState.update { it.copy(wifiOnlyDownloads = enabled) }
     }
 
+    fun setVisualStyle(style: AppVisualStyle) {
+        sessionStore.setAppVisualStyle(style)
+        _uiState.update { it.copy(visualStyle = style) }
+    }
+
+    fun setSurfaceMode(mode: ThemeSurfaceMode) {
+        sessionStore.setThemeSurfaceMode(mode)
+        _uiState.update { it.copy(surfaceMode = mode, amoledThemeEnabled = mode == ThemeSurfaceMode.AMOLED) }
+    }
+
+    fun setAccentPreset(preset: AccentColorPreset) {
+        sessionStore.setAccentColorPreset(preset)
+        _uiState.update { it.copy(accentPreset = preset) }
+    }
+
+    fun setPlayerColorSource(source: PlayerColorSource) {
+        sessionStore.setPlayerColorSource(source)
+        _uiState.update { it.copy(playerColorSource = source) }
+    }
+
+    fun setCornerStyle(style: CornerStyle) {
+        sessionStore.setCornerStyle(style)
+        _uiState.update { it.copy(cornerStyle = style) }
+    }
+
+    fun setTextScale(pref: TextScalePreference) {
+        sessionStore.setTextScalePreference(pref)
+        _uiState.update { it.copy(textScale = pref) }
+    }
+
     fun setBluetoothAutoResume(enabled: Boolean) {
         sessionStore.setBluetoothAutoResumeEnabled(enabled)
         _uiState.update { it.copy(bluetoothAutoResume = enabled) }
@@ -185,8 +282,8 @@ class LibraryViewModel(
     }
 
     fun setAmoledThemeEnabled(enabled: Boolean) {
-        sessionStore.setAmoledThemeEnabled(enabled)
-        _uiState.update { it.copy(amoledThemeEnabled = enabled) }
+        val mode = if (enabled) ThemeSurfaceMode.AMOLED else ThemeSurfaceMode.DARK
+        setSurfaceMode(mode)
     }
 
     fun setAmbientIntensity(intensity: AmbientIntensity) {
@@ -201,9 +298,89 @@ class LibraryViewModel(
 
     fun loadDeviceTracks(context: Context) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val tracks = withContext(Dispatchers.IO) { DeviceAudioScanner.scan(context) }
-            _uiState.update { it.copy(deviceTracks = tracks, isLoading = false) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val scanned = withContext(Dispatchers.IO) { DeviceAudioScanner.scanDetailed(context) }
+            val folders = LocalLibraryFilter.extractFolders(scanned)
+            _uiState.update { current ->
+                val filtered = LocalLibraryFilter.applyFolderFilter(scanned, current.localFolderFilter)
+                current.copy(
+                    allLocalAudioItems = scanned,
+                    localFolders = folders,
+                    localAudioItems = filtered,
+                    deviceTracks = filtered.map { it.track },
+                    hasScannedDevice = true,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
+    fun setLocalFolderFilterMode(mode: FolderFilterMode) {
+        updateLocalFolderFilter { it.copy(mode = mode) }
+    }
+
+    fun toggleLocalFolderInActiveList(folderPath: String) {
+        val normalized = LocalLibraryFilter.normalizeFolderPath(folderPath)
+        updateLocalFolderFilter { config ->
+            if (config.mode == FolderFilterMode.WHITELIST) {
+                val next = if (normalized in config.whitelistFolders) {
+                    config.whitelistFolders - normalized
+                } else {
+                    config.whitelistFolders + normalized
+                }
+                config.copy(whitelistFolders = next)
+            } else {
+                val next = if (normalized in config.blacklistFolders) {
+                    config.blacklistFolders - normalized
+                } else {
+                    config.blacklistFolders + normalized
+                }
+                config.copy(blacklistFolders = next)
+            }
+        }
+    }
+
+    fun addCustomLocalFolderRule(rawFolderPath: String) {
+        val normalized = LocalLibraryFilter.normalizeFolderPath(rawFolderPath)
+        if (normalized.isBlank() || normalized == "Raíz") return
+        updateLocalFolderFilter { config ->
+            if (config.mode == FolderFilterMode.WHITELIST) {
+                config.copy(whitelistFolders = config.whitelistFolders + normalized)
+            } else {
+                config.copy(blacklistFolders = config.blacklistFolders + normalized)
+            }
+        }
+    }
+
+    fun setLocalHideShortClips(hide: Boolean) {
+        updateLocalFolderFilter { it.copy(hideShortClips = hide) }
+    }
+
+    fun applyExcludeVoiceNotesPreset() {
+        updateLocalFolderFilter { config ->
+            config.copy(
+                mode = FolderFilterMode.BLACKLIST,
+                blacklistFolders = config.blacklistFolders + LocalFolderFilterConfig.DEFAULT_BLACKLIST_FOLDERS,
+                hideShortClips = true
+            )
+        }
+    }
+
+    fun resetLocalFolderFilter() {
+        updateLocalFolderFilter { LocalFolderFilterConfig() }
+    }
+
+    private fun updateLocalFolderFilter(transform: (LocalFolderFilterConfig) -> LocalFolderFilterConfig) {
+        _uiState.update { current ->
+            val nextConfig = transform(current.localFolderFilter)
+            sessionStore.saveLocalFolderFilterConfig(nextConfig)
+            val filtered = LocalLibraryFilter.applyFolderFilter(current.allLocalAudioItems, nextConfig)
+            current.copy(
+                localFolderFilter = nextConfig,
+                localAudioItems = filtered,
+                deviceTracks = filtered.map { it.track }
+            )
         }
     }
 
@@ -232,6 +409,64 @@ class LibraryViewModel(
         val summary = repository.importLocalBackupJson(rawJson)
         refreshAll()
         return summary
+    }
+
+    fun setWeeklyBackupEnabled(enabled: Boolean) {
+        sessionStore.setWeeklyBackupEnabled(enabled)
+        _uiState.update { it.copy(weeklyBackupEnabled = enabled) }
+    }
+
+    fun setWeeklyBackupTreeUri(uri: String?) {
+        sessionStore.setWeeklyBackupTreeUri(uri)
+        _uiState.update {
+            it.copy(
+                weeklyBackupFolderLabel = uri?.let { raw -> DownloadStorageTarget.describeTargetFolder(raw) }
+                    ?: "Sin carpeta elegida"
+            )
+        }
+    }
+
+    fun runWeeklyBackupNow(context: Context, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val result = WeeklyBackupManager.runBackupNow(context, repository, sessionStore)
+            if (result.isSuccess) {
+                _uiState.update { it.copy(lastWeeklyBackupMs = sessionStore.getLastWeeklyBackupMs()) }
+            }
+            onResult(result)
+        }
+    }
+
+    suspend fun runWeeklyBackupIfDue(context: Context): Boolean {
+        val ran = WeeklyBackupManager.runIfDue(context, repository, sessionStore)
+        if (ran) {
+            _uiState.update { it.copy(lastWeeklyBackupMs = sessionStore.getLastWeeklyBackupMs()) }
+        }
+        return ran
+    }
+
+    suspend fun matchImportedEntries(
+        entries: List<ImportedTrackEntry>,
+        onProgress: (Int, Int) -> Unit
+    ): List<PlaylistMatchItem> = withContext(Dispatchers.IO) {
+        val total = entries.size
+        entries.mapIndexed { index, entry ->
+            val query = listOf(entry.title, entry.artist).filter { it.isNotBlank() }.joinToString(" ")
+            val results = runCatching { repository.searchFiltered(query, SearchFilter.SONGS).tracks }
+                .getOrDefault(emptyList())
+                .take(5)
+            val scored = results
+                .map { cand -> cand to PlaylistTransferCodec.scoreTrackMatch(entry, cand) }
+                .sortedByDescending { it.second }
+            val best = scored.firstOrNull()
+            val doubtful = best == null || PlaylistTransferCodec.isDoubtfulScore(best.second)
+            onProgress(index + 1, total)
+            PlaylistMatchItem(
+                source = entry,
+                candidates = scored.map { it.first },
+                selectedCandidateIndex = if (best != null && !doubtful) 0 else if (best != null) 0 else null,
+                isDoubtful = doubtful
+            )
+        }
     }
 
     fun createPlaylist(title: String, initialTrack: Track? = null) {
@@ -307,6 +542,59 @@ class LibraryViewModel(
         onSessionChanged()
     }
 
+    fun setListenBrainzEnabled(enabled: Boolean) {
+        sessionStore.setListenBrainzEnabled(enabled)
+        _uiState.update { it.copy(listenBrainzEnabled = enabled) }
+    }
+
+    fun saveAndValidateListenBrainzToken(rawToken: String) {
+        val clean = rawToken.trim()
+        if (clean.isEmpty()) {
+            _uiState.update { it.copy(listenBrainzStatus = "Pega tu token de ListenBrainz.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isValidatingListenBrainz = true, listenBrainzStatus = "Validando token…") }
+            val result = ListenBrainzScrobbler.validateToken(clean)
+            result.fold(
+                onSuccess = { username ->
+                    sessionStore.saveListenBrainzToken(clean)
+                    sessionStore.setListenBrainzUsername(username)
+                    sessionStore.setListenBrainzEnabled(true)
+                    _uiState.update {
+                        it.copy(
+                            isValidatingListenBrainz = false,
+                            listenBrainzEnabled = true,
+                            listenBrainzUsername = username,
+                            listenBrainzHasToken = true,
+                            listenBrainzStatus = "Conectado como @$username"
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isValidatingListenBrainz = false,
+                            listenBrainzStatus = error.message ?: "No se pudo validar el token"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearListenBrainzToken() {
+        sessionStore.clearListenBrainzToken()
+        _uiState.update {
+            it.copy(
+                listenBrainzEnabled = false,
+                listenBrainzUsername = null,
+                listenBrainzHasToken = false,
+                listenBrainzStatus = "Token eliminado"
+            )
+        }
+    }
+
     fun clearHistory() {
         repository.clearHistory()
         _uiState.update { it.copy(historyTracks = emptyList()) }
@@ -322,7 +610,8 @@ class LibraryViewModel(
                     isSignedIn = signedIn,
                     likedTracks = localLikes,
                     localPlaylists = localLists,
-                    preferredQuality = sessionStore.getPreferredQuality()
+                    preferredQuality = sessionStore.getPreferredQuality(),
+                    downloadQuality = sessionStore.getDownloadQuality()
                 )
             }
             if (signedIn) {

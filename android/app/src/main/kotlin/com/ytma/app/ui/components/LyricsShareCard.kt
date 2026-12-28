@@ -128,7 +128,7 @@ fun ShareLyricsDialog(
                     }
                 }
             ) {
-                Text("Compartir PNG", color = Color.Black)
+                Text("Compartir PNG", color = MaterialTheme.colorScheme.onPrimary)
             }
         }
     )

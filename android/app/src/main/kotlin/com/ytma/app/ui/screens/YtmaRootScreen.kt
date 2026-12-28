@@ -6,7 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,14 +24,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -37,6 +39,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,28 +66,42 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ytma.app.R
+import com.ytma.app.data.links.UniversalLinkResolver
 import com.ytma.app.di.AppContainer
+import com.ytma.app.domain.model.AppIncomingAction
+import com.ytma.app.domain.model.AppVisualStyle
 import com.ytma.app.domain.model.AudioQuality
 import com.ytma.app.domain.model.CollectionSummary
 import com.ytma.app.domain.model.CollectionType
 import com.ytma.app.domain.model.DownloadFormat
+import com.ytma.app.domain.model.ExternalMusicPlatform
+import com.ytma.app.domain.model.LibraryTab
+import com.ytma.app.domain.model.PlayerColorSource
+import com.ytma.app.domain.model.PlaylistMatchItem
+import com.ytma.app.domain.model.PlaylistTransferCodec
+import com.ytma.app.domain.model.SearchFilter
+import com.ytma.app.domain.model.SpeedDialItemType
+import com.ytma.app.domain.model.ThemeSurfaceMode
 import com.ytma.app.domain.model.Track
 import com.ytma.app.ui.auth.WebViewLoginActivity
 import com.ytma.app.ui.components.DownloadProgressBar
 import com.ytma.app.ui.components.MiniPlayerBar
 import com.ytma.app.ui.components.OfflineStatusBanner
+import com.ytma.app.ui.components.YtmaFloatingBottomBar
 import com.ytma.app.ui.state.ArtistViewModel
 import com.ytma.app.ui.state.CollectionViewModel
 import com.ytma.app.ui.state.HomeViewModel
 import com.ytma.app.ui.state.LibraryViewModel
 import com.ytma.app.ui.state.PlayerViewModel
 import com.ytma.app.ui.state.SearchViewModel
+import com.ytma.app.ui.theme.ArtworkThemePalette
 import com.ytma.app.ui.theme.DisplayRefreshRateController
-import com.ytma.app.ui.theme.YtmaBackground
-import com.ytma.app.ui.theme.YtmaSurface
+import com.ytma.app.ui.theme.LocalLiquidGlassBackdrop
 import com.ytma.app.ui.theme.YtmaTheme
 import com.ytma.app.ui.theme.rememberArtworkPalette
 import com.ytma.app.ui.theme.rememberYtmaWindowMetrics
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,6 +110,7 @@ import kotlinx.coroutines.withContext
 private const val ROUTE_HOME = "home"
 private const val ROUTE_SEARCH = "search"
 private const val ROUTE_LIBRARY = "library"
+private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_COLLECTION = "collection/{browseId}"
 private const val ROUTE_ARTIST = "artist/{browseId}"
 
@@ -111,7 +129,9 @@ fun YtmaRootScreen(container: AppContainer) {
     val currentRoute = backStackEntry?.destination?.route
     val metrics = rememberYtmaWindowMetrics()
 
-    val homeViewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory(container.musicRepository))
+    val homeViewModel: HomeViewModel = viewModel(
+        factory = HomeViewModel.Factory(container.musicRepository, container.sessionStore)
+    )
     val searchViewModel: SearchViewModel = viewModel(
         factory = SearchViewModel.Factory(container.musicRepository, container.sessionStore)
     )
@@ -132,9 +152,12 @@ fun YtmaRootScreen(container: AppContainer) {
     val extrasState by container.playbackExtrasCoordinator.extrasState.collectAsState()
     val downloadNotice by container.audioOfflineStore.completionNotice.collectAsState()
     val equalizerState by container.audioEqualizerController.state.collectAsState()
+    val castState by container.dlnaCastController.state.collectAsState()
     val availableUpdate by container.appUpdateManager.availableUpdate.collectAsState()
+    val updateDownloadState by container.appUpdateManager.downloadState.collectAsState()
     val updateStatusMessage by container.appUpdateManager.checkStatusMessage.collectAsState()
     val openNowPlayingEvent by container.queuePlaybackManager.openNowPlayingEvent.collectAsState()
+    val incomingAction by container.incomingAction.collectAsState()
     val palette = rememberArtworkPalette(playbackState.currentTrack?.highResArtworkUrl)
 
     var showNowPlaying by remember { mutableStateOf(false) }
@@ -142,15 +165,27 @@ fun YtmaRootScreen(container: AppContainer) {
         if (openNowPlayingEvent > 0L) showNowPlaying = true
     }
     var showQueueSheet by remember { mutableStateOf(false) }
-    var showAccountSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showAudioTuningSheet by remember { mutableStateOf(false) }
     var showRecapSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showQualityOnlyDialog by remember { mutableStateOf(false) }
+    var showHomeCustomizeSheet by remember { mutableStateOf(false) }
+    var showLocalFoldersSheet by remember { mutableStateOf(false) }
+    var showCastSheet by remember { mutableStateOf(false) }
+    var trackForDetails by remember { mutableStateOf<Track?>(null) }
+    var showPlaylistImportDialog by remember { mutableStateOf(false) }
+    var importPlaylistTitle by remember { mutableStateOf("Playlist importada") }
+    var importSpotifyUrl by remember { mutableStateOf("") }
+    var isImportingPlaylist by remember { mutableStateOf(false) }
+    var importMatchProgress by remember { mutableStateOf(0 to 0) }
+    var importMatchedItems by remember { mutableStateOf<List<PlaylistMatchItem>>(emptyList()) }
+    var importErrorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingExportText by remember { mutableStateOf<String?>(null) }
     var oledSaverActive by remember { mutableStateOf(false) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
+    var batchTracksForPlaylist by remember { mutableStateOf<List<Track>>(emptyList()) }
     var pendingDownload by remember { mutableStateOf<PendingDownload?>(null) }
     var queuedDownloadForFolder by remember { mutableStateOf<QueuedDownloadForFolder?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -246,7 +281,7 @@ fun YtmaRootScreen(container: AppContainer) {
 
     val requestDownload: (PendingDownload) -> Unit = { request ->
         if (libraryState.alwaysUseDownloadOptions) {
-            startDownloadFlow(request, libraryState.preferredFormat, libraryState.preferredQuality)
+            startDownloadFlow(request, libraryState.preferredFormat, libraryState.downloadQuality)
         } else {
             pendingDownload = request
         }
@@ -276,8 +311,10 @@ fun YtmaRootScreen(container: AppContainer) {
         }
     }
 
-    BackHandler(enabled = !oledSaverActive && (showQueueSheet || showEqualizerSheet || showAudioTuningSheet || showRecapSheet || showNowPlaying)) {
+    BackHandler(enabled = !oledSaverActive && (showCastSheet || trackForDetails != null || showQueueSheet || showEqualizerSheet || showAudioTuningSheet || showRecapSheet || showNowPlaying)) {
         when {
+            showCastSheet -> showCastSheet = false
+            trackForDetails != null -> trackForDetails = null
             showAudioTuningSheet -> showAudioTuningSheet = false
             showEqualizerSheet -> showEqualizerSheet = false
             showQueueSheet -> showQueueSheet = false
@@ -300,6 +337,92 @@ fun YtmaRootScreen(container: AppContainer) {
         snackbarHostState.showSnackbar(notice)
         container.audioOfflineStore.clearCompletionNotice()
     }
+    val weeklyBackupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        libraryViewModel.setWeeklyBackupTreeUri(treeUri.toString())
+        libraryViewModel.setWeeklyBackupEnabled(true)
+        uiScope.launch { snackbarHostState.showSnackbar("Carpeta de respaldo semanal guardada") }
+    }
+    val exportPlaylistLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        val content = pendingExportText
+        pendingExportText = null
+        if (uri == null || content == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                }
+            }.onSuccess {
+                snackbarHostState.showSnackbar("Playlist exportada correctamente")
+            }.onFailure { error ->
+                snackbarHostState.showSnackbar(error.message ?: "No se pudo exportar la playlist")
+            }
+        }
+    }
+    val startSpotifyPlaylistImport: (String) -> Unit = { url ->
+        uiScope.launch {
+            isImportingPlaylist = true
+            importErrorMessage = null
+            importMatchedItems = emptyList()
+            importMatchProgress = 0 to 0
+            val (name, entries) = UniversalLinkResolver.fetchPublicSpotifyPlaylist(url)
+            if (entries.isEmpty()) {
+                isImportingPlaylist = false
+                importErrorMessage = "No se encontraron canciones públicas en ese enlace de Spotify."
+                return@launch
+            }
+            importPlaylistTitle = name ?: "Playlist de Spotify"
+            importMatchedItems = libraryViewModel.matchImportedEntries(entries) { done, total ->
+                importMatchProgress = done to total
+            }
+            isImportingPlaylist = false
+        }
+    }
+    val importPlaylistFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            isImportingPlaylist = true
+            importErrorMessage = null
+            importMatchedItems = emptyList()
+            importMatchProgress = 0 to 0
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                }.getOrNull()
+            }.orEmpty()
+            val isM3u = raw.trimStart().startsWith("#EXTM3U", ignoreCase = true) || uri.toString().endsWith(".m3u", ignoreCase = true)
+            val (name, entries) = if (isM3u) {
+                PlaylistTransferCodec.parseM3u(raw)
+            } else {
+                null to PlaylistTransferCodec.parseCsv(raw)
+            }
+            if (entries.isEmpty()) {
+                isImportingPlaylist = false
+                importErrorMessage = "No se encontraron pistas válidas en el archivo."
+                return@launch
+            }
+            importPlaylistTitle = name ?: "Playlist importada"
+            importMatchedItems = libraryViewModel.matchImportedEntries(entries) { done, total ->
+                importMatchProgress = done to total
+            }
+            isImportingPlaylist = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        libraryViewModel.runWeeklyBackupIfDue(context)
+    }
+
     LaunchedEffect(updateStatusMessage) {
         val notice = updateStatusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(notice)
@@ -318,22 +441,82 @@ fun YtmaRootScreen(container: AppContainer) {
         if (summary.type == CollectionType.ARTIST) openArtist(summary.browseId) else openCollectionById(summary.browseId)
     }
     val openDownloadTrack: (Track) -> Unit = { track -> requestDownload(PendingDownload(track.title, listOf(track))) }
-    val baseBg = if (libraryState.amoledThemeEnabled) Color.Black else YtmaBackground
-    val washAlpha = 0.85f * libraryState.ambientIntensity.factor
-    val ambientWash = if (libraryState.amoledThemeEnabled && washAlpha == 0f) {
-        Brush.verticalGradient(listOf(Color.Black, Color.Black))
-    } else {
-        Brush.verticalGradient(listOf(palette.deepAmbient.copy(alpha = washAlpha), baseBg, baseBg))
+    val playNextWithFeedback: (Track) -> Unit = { track ->
+        playerViewModel.playNext(track)
+        uiScope.launch { snackbarHostState.showSnackbar("Siguiente: ${track.title}") }
     }
-    val navBg = if (libraryState.amoledThemeEnabled) Color(0xF5060609) else YtmaSurface.copy(alpha = 0.96f)
-    val navItemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = palette.accent, selectedTextColor = palette.accent,
-        indicatorColor = palette.accent.copy(alpha = 0.16f)
-    )
+    YtmaTheme(
+        visualStyle = libraryState.visualStyle,
+        surfaceMode = libraryState.surfaceMode,
+        accentPreset = libraryState.accentPreset,
+        cornerStyle = libraryState.cornerStyle,
+        textScale = libraryState.textScale
+    ) {
+    val isMaterialYou = libraryState.visualStyle == AppVisualStyle.MATERIAL_YOU
+    val isLightMode = libraryState.surfaceMode == ThemeSurfaceMode.LIGHT
+    val isAmoledMode = libraryState.surfaceMode == ThemeSurfaceMode.AMOLED
+    val isLiquidGlass = libraryState.visualStyle == AppVisualStyle.LIQUID_GLASS
+    val useAlbumColors = libraryState.playerColorSource == PlayerColorSource.ALBUM_ART
+    val staticPalette = if (isMaterialYou) {
+        ArtworkThemePalette.fromColorScheme(MaterialTheme.colorScheme, isLightMode)
+    } else {
+        ArtworkThemePalette.fromPreset(libraryState.accentPreset, isLightMode)
+    }
+    val effectivePlayerPalette = (if (useAlbumColors) palette else staticPalette).adaptedForSurface(isLightMode)
+    val resolvedAccent = if (isLiquidGlass && useAlbumColors) {
+        effectivePlayerPalette.accent
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val baseBg = MaterialTheme.colorScheme.background
+    val intensity = libraryState.ambientIntensity.factor
+    val washAlpha = (if (isLightMode) 0.14f else 0.72f) * intensity
+    val ambientWash = when {
+        isAmoledMode && !isLiquidGlass -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        isAmoledMode && isLiquidGlass && intensity > 0f -> Brush.verticalGradient(
+            0f to effectivePlayerPalette.accent.copy(alpha = 0.16f * intensity),
+            0.35f to Color.Black,
+            1f to Color.Black
+        )
+        isAmoledMode -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        isMaterialYou -> Brush.verticalGradient(listOf(baseBg, baseBg))
+        isLiquidGlass && isLightMode -> Brush.linearGradient(
+            listOf(
+                effectivePlayerPalette.accent.copy(alpha = (0.20f * intensity).coerceAtLeast(0.06f)),
+                effectivePlayerPalette.secondaryAccent.copy(alpha = (0.12f * intensity).coerceAtLeast(0.04f)),
+                baseBg
+            )
+        )
+        isLiquidGlass -> Brush.linearGradient(
+            listOf(
+                effectivePlayerPalette.accent.copy(alpha = (0.34f * intensity).coerceAtLeast(0.12f)),
+                effectivePlayerPalette.secondaryAccent.copy(alpha = (0.22f * intensity).coerceAtLeast(0.08f)),
+                effectivePlayerPalette.deepAmbient.copy(alpha = 0.88f),
+                baseBg
+            )
+        )
+        isLightMode -> Brush.verticalGradient(listOf(resolvedAccent.copy(alpha = washAlpha), baseBg, baseBg))
+        intensity == 0f -> Brush.verticalGradient(listOf(baseBg, baseBg))
+        else -> Brush.verticalGradient(listOf(effectivePlayerPalette.deepAmbient.copy(alpha = washAlpha), baseBg, baseBg))
+    }
+    val navBg = when {
+        isLiquidGlass && isLightMode -> Color.White.copy(alpha = 0.72f)
+        isLiquidGlass -> Color(0xFF10121A).copy(alpha = 0.64f)
+        isLightMode -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+        isAmoledMode -> Color(0xF5050508)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    }
     val railItemColors = NavigationRailItemDefaults.colors(
-        selectedIconColor = palette.accent, selectedTextColor = palette.accent,
-        indicatorColor = palette.accent.copy(alpha = 0.16f)
+        selectedIconColor = resolvedAccent, selectedTextColor = resolvedAccent,
+        indicatorColor = resolvedAccent.copy(alpha = 0.16f)
     )
+    val activityView = (context as? Activity)?.window?.decorView
+    SideEffect {
+        val window = (context as? Activity)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, activityView ?: return@SideEffect)
+        controller.isAppearanceLightStatusBars = isLightMode
+        controller.isAppearanceLightNavigationBars = isLightMode
+    }
 
     val navigateHome: () -> Unit = {
         navController.navigate(ROUTE_HOME) { popUpTo(ROUTE_HOME) { inclusive = true }; launchSingleTop = true }
@@ -345,20 +528,78 @@ fun YtmaRootScreen(container: AppContainer) {
         libraryViewModel.refreshAll()
         navController.navigate(ROUTE_LIBRARY) { popUpTo(ROUTE_HOME); launchSingleTop = true }
     }
+    val navigateSettings: () -> Unit = {
+        navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
+    }
+
+    LaunchedEffect(incomingAction) {
+        val action = incomingAction ?: return@LaunchedEffect
+        container.clearIncomingAction()
+        when (action) {
+            is AppIncomingAction.PlayDeepLink -> {
+                container.queuePlaybackManager.playDeepLinkTrack(
+                    videoId = action.link.videoId,
+                    titleHint = action.link.titleHint,
+                    artistHint = action.link.artistHint
+                )
+            }
+            is AppIncomingAction.OpenShortcut -> {
+                showNowPlaying = false
+                when (action.target) {
+                    "search" -> navigateSearch()
+                    "liked" -> { libraryViewModel.selectTab(LibraryTab.LIKED); navigateLibrary() }
+                    "local" -> { libraryViewModel.selectTab(LibraryTab.DEVICE); requestDeviceAudioScan(); navigateLibrary() }
+                    "downloads" -> { libraryViewModel.selectTab(LibraryTab.DOWNLOADS); navigateLibrary() }
+                }
+            }
+            is AppIncomingAction.ResolveExternalLink -> {
+                val link = action.link
+                if (link.platform == ExternalMusicPlatform.SPOTIFY_PLAYLIST) {
+                    importSpotifyUrl = link.url
+                    importMatchedItems = emptyList()
+                    importErrorMessage = null
+                    showPlaylistImportDialog = true
+                    startSpotifyPlaylistImport(link.url)
+                } else {
+                    snackbarHostState.showSnackbar("Buscando enlace musical…")
+                    val query = UniversalLinkResolver.resolveTrackQuery(link)
+                    if (!query.isNullOrBlank()) {
+                        searchViewModel.searchExternalQuery(query)
+                        navigateSearch()
+                    } else {
+                        snackbarHostState.showSnackbar("No se pudo resolver el enlace externo")
+                    }
+                }
+            }
+        }
+    }
 
     val mainContent: @Composable (Modifier) -> Unit = { hostModifier ->
         Column(modifier = hostModifier) {
             OfflineStatusBanner(banner = playbackState.connectivityBanner)
-            DownloadProgressBar(progress = activeDownloadProgress, accentColor = palette.accent)
+            DownloadProgressBar(progress = activeDownloadProgress, accentColor = resolvedAccent)
             NavHost(navController = navController, startDestination = ROUTE_HOME, modifier = Modifier.weight(1f)) {
                 composable(ROUTE_HOME) {
                     HomeScreen(
-                        uiState = homeState, activeTrackId = playbackState.currentTrack?.id, accentColor = palette.accent,
+                        uiState = homeState, activeTrackId = playbackState.currentTrack?.id, accentColor = resolvedAccent,
                         downloadedTrackIds = playbackState.downloadedTrackIds, preloadedTrackIds = playbackState.preloadedTrackIds,
                         activeDownloadProgress = activeDownloadProgress,
+                        isSignedIn = libraryState.isSignedIn,
+                        profileAvatarUrl = libraryState.profile?.avatarUrl,
                         onSelectChip = homeViewModel::loadHome, onRefresh = homeViewModel::retry,
-                        onPlayTrack = playerViewModel::playTrackWithRadio, onPlayNext = playerViewModel::playNext,
-                        onAddToQueue = playerViewModel::addToQueue, onAddToPlaylist = { trackForPlaylist = it },
+                        onOpenCustomizeHome = { showHomeCustomizeSheet = true },
+                        onOpenSettings = navigateSettings,
+                        onSpeedDialClick = { item ->
+                            when (item.type) {
+                                SpeedDialItemType.TRACK -> item.track?.let(playerViewModel::playTrackWithRadio)
+                                SpeedDialItemType.COLLECTION -> item.collection?.let(openCollectionSummary)
+                                SpeedDialItemType.ARTIST -> item.artistBrowseId?.let(openArtist)
+                            }
+                        },
+                        onUnpinSpeedDial = homeViewModel::unpinSpeedDialItem,
+                        onTogglePinTrack = homeViewModel::togglePinTrack,
+                        onPlayTrack = playerViewModel::playTrackWithRadio, onPlayNext = playNextWithFeedback,
+                        onAddToQueue = playerViewModel::addToQueue, onAddToPlaylist = { batchTracksForPlaylist = emptyList(); trackForPlaylist = it },
                         onDownloadTrack = openDownloadTrack, onRemoveDownload = libraryViewModel::removeDownload,
                         onOpenCollection = openCollectionSummary,
                         onOpenArtist = openArtist
@@ -366,7 +607,7 @@ fun YtmaRootScreen(container: AppContainer) {
                 }
                 composable(ROUTE_SEARCH) {
                     SearchScreen(
-                        uiState = searchState, activeTrackId = playbackState.currentTrack?.id, accentColor = palette.accent,
+                        uiState = searchState, activeTrackId = playbackState.currentTrack?.id, accentColor = resolvedAccent,
                         downloadedTrackIds = playbackState.downloadedTrackIds, preloadedTrackIds = playbackState.preloadedTrackIds,
                         activeDownloadProgress = activeDownloadProgress,
                         onQueryChange = searchViewModel::onQueryChange,
@@ -377,9 +618,9 @@ fun YtmaRootScreen(container: AppContainer) {
                         onSubmitSearch = searchViewModel::submitSearch,
                         onClearQuery = searchViewModel::clearQuery,
                         onPlayTrack = playerViewModel::playTrackWithRadio,
-                        onPlayNext = playerViewModel::playNext,
+                        onPlayNext = playNextWithFeedback,
                         onAddToQueue = playerViewModel::addToQueue,
-                        onAddToPlaylist = { trackForPlaylist = it },
+                        onAddToPlaylist = { batchTracksForPlaylist = emptyList(); trackForPlaylist = it },
                         onDownloadTrack = openDownloadTrack,
                         onRemoveDownload = libraryViewModel::removeDownload,
                         onOpenCollection = openCollectionSummary,
@@ -390,19 +631,106 @@ fun YtmaRootScreen(container: AppContainer) {
                     LibraryScreen(
                         uiState = libraryState, downloadedTracks = downloadedTracks,
                         activeDownloadProgress = activeDownloadProgress, preloadedTrackIds = playbackState.preloadedTrackIds,
-                        activeTrackId = playbackState.currentTrack?.id, accentColor = palette.accent,
-                        onOpenAccountSheet = { showAccountSheet = true },
+                        activeTrackId = playbackState.currentTrack?.id, accentColor = resolvedAccent,
+                        onOpenAccountSheet = navigateSettings,
                         onOpenRecapClick = { libraryViewModel.loadRecap(); showRecapSheet = true },
                         onRequestDeviceAudioScan = requestDeviceAudioScan,
+                        onOpenLocalFoldersFilter = { showLocalFoldersSheet = true },
                         onCreatePlaylistClick = { showCreatePlaylistDialog = true },
+                        onImportPlaylistClick = {
+                            importSpotifyUrl = ""
+                            importMatchedItems = emptyList()
+                            importErrorMessage = null
+                            showPlaylistImportDialog = true
+                        },
                         onSelectTab = libraryViewModel::selectTab, onClearHistory = libraryViewModel::clearHistory,
                         onRetry = libraryViewModel::refreshAll, onPlayTrack = playerViewModel::playTrackWithRadio,
                         onPlayCollection = { tracks, index -> playerViewModel.playCollection(tracks, index, false) },
-                        onPlayNext = playerViewModel::playNext, onAddToQueue = playerViewModel::addToQueue,
+                        onPlayCollectionWithShuffle = playerViewModel::playCollection,
+                        onPlayNext = playNextWithFeedback, onAddToQueue = playerViewModel::addToQueue,
                         onAddToPlaylist = { trackForPlaylist = it }, onDownloadTrack = openDownloadTrack,
                         onRemoveDownload = libraryViewModel::removeDownload,
                         onOpenCollection = openCollectionSummary,
-                        onOpenArtist = openArtist
+                        onOpenArtist = openArtist,
+                        onShowTrackDetails = { trackForDetails = it }
+                    )
+                }
+                composable(ROUTE_SETTINGS) {
+                    SettingsScreen(
+                        uiState = libraryState,
+                        appVersionName = container.appUpdateManager.currentVersion,
+                        sponsorBlockEnabled = extrasState.sponsorBlockEnabled,
+                        volumeNormEnabled = equalizerState.volumeNormalizationEnabled,
+                        lyricsAppearance = extrasState.lyricsAppearance,
+                        accentColor = resolvedAccent,
+                        onBack = { navController.popBackStack() },
+                        onSignInClick = { loginLauncher.launch(Intent(context, WebViewLoginActivity::class.java)) },
+                        onSignOutClick = { libraryViewModel.signOut { homeViewModel.retry() } },
+                        onSelectStreamingQuality = { quality ->
+                            libraryViewModel.setStreamingQuality(quality)
+                            container.queuePreloader.triggerRefresh()
+                        },
+                        onSelectDownloadQuality = libraryViewModel::setDownloadQuality,
+                        onSelectDownloadFormat = libraryViewModel::setPreferredDownloadFormat,
+                        onOpenEqualizerClick = { showEqualizerSheet = true },
+                        onOpenAudioTuningClick = { showAudioTuningSheet = true },
+                        onToggleSponsorBlock = container.playbackExtrasCoordinator::setSponsorBlockEnabled,
+                        onToggleVolumeNorm = playerViewModel::setVolumeNormalization,
+                        onToggleAutoplay = { enabled ->
+                            libraryViewModel.setAutoplayEnabled(enabled)
+                            playerViewModel.setAutoplayEnabled(enabled)
+                        },
+                        onToggleBluetoothAutoResume = libraryViewModel::setBluetoothAutoResume,
+                        onToggleLyricsRomanization = container.playbackExtrasCoordinator::setLyricsRomanizationEnabled,
+                        onToggleLyricsTranslation = container.playbackExtrasCoordinator::setLyricsTranslationEnabled,
+                        onSelectLyricsTranslationLang = container.playbackExtrasCoordinator::setLyricsTranslationLang,
+                        onSelectLyricsFontSize = container.playbackExtrasCoordinator::setLyricsFontSize,
+                        onSelectLyricsFontWeight = container.playbackExtrasCoordinator::setLyricsFontWeight,
+                        onSelectLyricsAlignment = container.playbackExtrasCoordinator::setLyricsAlignment,
+                        onSelectVisualStyle = libraryViewModel::setVisualStyle,
+                        onSelectSurfaceMode = libraryViewModel::setSurfaceMode,
+                        onSelectAccentPreset = libraryViewModel::setAccentPreset,
+                        onSelectPlayerColorSource = libraryViewModel::setPlayerColorSource,
+                        onSelectCornerStyle = libraryViewModel::setCornerStyle,
+                        onSelectTextScale = libraryViewModel::setTextScale,
+                        onSelectAmbientIntensity = libraryViewModel::setAmbientIntensity,
+                        onSelectRefreshRate = libraryViewModel::setRefreshRatePreference,
+                        onSelectBackdropStyle = libraryViewModel::setBackdropStyle,
+                        onToggleBeatPulse = libraryViewModel::setBeatPulseEnabled,
+                        onToggleVisualizer = libraryViewModel::setVisualizerEnabled,
+                        onToggleOledMode = libraryViewModel::setOledModeEnabled,
+                        onSelectOledTimeout = libraryViewModel::setOledTimeoutSeconds,
+                        onImportPlaylistClick = {
+                            importSpotifyUrl = ""
+                            importMatchedItems = emptyList()
+                            importErrorMessage = null
+                            showPlaylistImportDialog = true
+                        },
+                        onOpenLocalFoldersClick = { showLocalFoldersSheet = true },
+                        onChooseDownloadFolder = { queuedDownloadForFolder = null; folderPickerLauncher.launch(null) },
+                        onResetDownloadFolder = { libraryViewModel.setDownloadTreeUri(null) },
+                        onToggleAskFolder = libraryViewModel::setAskDownloadFolder,
+                        onToggleAskFormat = libraryViewModel::setAskFormatBeforeDownload,
+                        onToggleWifiOnly = libraryViewModel::setWifiOnlyDownloads,
+                        onExportBackupClick = { exportBackupLauncher.launch("ytma_respaldo.json") },
+                        onImportBackupClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                        onToggleWeeklyBackup = libraryViewModel::setWeeklyBackupEnabled,
+                        onChooseWeeklyBackupFolder = { weeklyBackupFolderLauncher.launch(null) },
+                        onRunWeeklyBackupNow = {
+                            libraryViewModel.runWeeklyBackupNow(context) { result ->
+                                uiScope.launch {
+                                    val msg = result.fold(
+                                        onSuccess = { name -> "Respaldo guardado: $name" },
+                                        onFailure = { error -> error.message ?: "No se pudo respaldar" }
+                                    )
+                                    snackbarHostState.showSnackbar(msg)
+                                }
+                            }
+                        },
+                        onToggleListenBrainz = libraryViewModel::setListenBrainzEnabled,
+                        onSaveListenBrainzToken = libraryViewModel::saveAndValidateListenBrainzToken,
+                        onClearListenBrainzToken = libraryViewModel::clearListenBrainzToken,
+                        onCheckUpdatesClick = container.appUpdateManager::checkNowManual
                     )
                 }
                 composable(ROUTE_COLLECTION, arguments = listOf(navArgument("browseId") { type = NavType.StringType })) { entry ->
@@ -414,13 +742,35 @@ fun YtmaRootScreen(container: AppContainer) {
                         uiState = collectionState, activeTrackId = playbackState.currentTrack?.id,
                         downloadedTrackIds = playbackState.downloadedTrackIds, preloadedTrackIds = playbackState.preloadedTrackIds,
                         activeDownloadProgress = activeDownloadProgress,
+                        isPinnedToSpeedDial = collectionState.detail?.summary?.let { homeState.speedDialItems.any { item -> item.id == "col_${it.browseId}" } } ?: false,
+                        onTogglePinCollection = homeViewModel::togglePinCollection,
                         onBack = { navController.popBackStack() }, onRetry = { collectionViewModel.loadCollection(browseId, force = true) },
                         onPlayCollection = playerViewModel::playCollection,
                         onDownloadCollection = { title, tracks -> requestDownload(PendingDownload(title, tracks)) },
+                        onAddTracksToQueue = { tracks ->
+                            playerViewModel.addTracksToQueue(tracks)
+                            uiScope.launch { snackbarHostState.showSnackbar("${tracks.size} canciones añadidas a la cola") }
+                        },
+                        onAddTracksToPlaylist = { tracks ->
+                            if (tracks.isNotEmpty()) {
+                                batchTracksForPlaylist = tracks
+                                trackForPlaylist = tracks.first()
+                            }
+                        },
+                        onExportM3u = { title, tracks ->
+                            pendingExportText = PlaylistTransferCodec.exportM3u(title, tracks)
+                            val safeName = title.replace(Regex("[^A-Za-z0-9_-]+"), "_").ifBlank { "playlist" }
+                            exportPlaylistLauncher.launch("$safeName.m3u")
+                        },
+                        onExportCsv = { title, tracks ->
+                            pendingExportText = PlaylistTransferCodec.exportCsv(tracks)
+                            val safeName = title.replace(Regex("[^A-Za-z0-9_-]+"), "_").ifBlank { "playlist" }
+                            exportPlaylistLauncher.launch("$safeName.csv")
+                        },
                         onDeleteLocalPlaylist = { collectionViewModel.deleteLocalPlaylist { libraryViewModel.refreshAll(); navController.popBackStack() } },
                         onRemoveFromLocalPlaylist = { videoId -> collectionViewModel.removeTrackFromLocalPlaylist(videoId); libraryViewModel.refreshAll() },
-                        onPlayNext = playerViewModel::playNext, onAddToQueue = playerViewModel::addToQueue,
-                        onAddToPlaylist = { trackForPlaylist = it }, onDownloadTrack = openDownloadTrack,
+                        onPlayNext = playNextWithFeedback, onAddToQueue = playerViewModel::addToQueue,
+                        onAddToPlaylist = { batchTracksForPlaylist = emptyList(); trackForPlaylist = it }, onDownloadTrack = openDownloadTrack,
                         onRemoveDownload = libraryViewModel::removeDownload, onStartRadio = playerViewModel::startRadio
                     )
                 }
@@ -437,7 +787,7 @@ fun YtmaRootScreen(container: AppContainer) {
                         downloadedIds = playbackState.downloadedTrackIds,
                         preloadedIds = playbackState.preloadedTrackIds,
                         activeDownloadProgress = activeDownloadProgress,
-                        accentColor = palette.accent,
+                        accentColor = resolvedAccent,
                         onBack = { navController.popBackStack() },
                         onRetry = artistViewModel::retry,
                         onPlayTracks = { tracks, idx -> playerViewModel.playCollection(tracks, idx, false) },
@@ -451,10 +801,13 @@ fun YtmaRootScreen(container: AppContainer) {
                 }
             }
             if (metrics.useNavigationRail && playbackState.currentTrack != null && !showNowPlaying) {
+                val activeLiked = playbackState.currentTrack?.id in extrasState.likedTrackIds
                 MiniPlayerBar(
                     playbackState = playbackState,
                     positionMsFlow = playerViewModel.positionMs,
-                    palette = palette,
+                    palette = effectivePlayerPalette,
+                    isLiked = activeLiked,
+                    onToggleLike = { playbackState.currentTrack?.let(container.playbackExtrasCoordinator::toggleLike) },
                     onOpenNowPlaying = { showNowPlaying = true },
                     onTogglePlayPause = playerViewModel::togglePlayPause,
                     onSkipNext = playerViewModel::skipNext,
@@ -464,7 +817,6 @@ fun YtmaRootScreen(container: AppContainer) {
         }
     }
 
-    YtmaTheme(amoledBlack = libraryState.amoledThemeEnabled) {
     Box(
         modifier = Modifier.fillMaxSize().background(ambientWash).pointerInput(Unit) {
             awaitPointerEventScope {
@@ -504,42 +856,52 @@ fun YtmaRootScreen(container: AppContainer) {
                 }
             }
         } else {
-            Scaffold(
-                containerColor = Color.Transparent,
-                bottomBar = {
-                    Column {
-                        if (playbackState.currentTrack != null && !showNowPlaying) {
-                            MiniPlayerBar(
-                                playbackState = playbackState,
-                                positionMsFlow = playerViewModel.positionMs,
-                                palette = palette,
-                                onOpenNowPlaying = { showNowPlaying = true },
-                                onTogglePlayPause = playerViewModel::togglePlayPause,
-                                onSkipNext = playerViewModel::skipNext,
-                                onSkipPrevious = playerViewModel::skipPrevious
-                            )
-                        }
-                        NavigationBar(containerColor = navBg) {
-                            NavigationBarItem(
-                                selected = currentRoute == ROUTE_HOME, onClick = navigateHome,
-                                icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                                label = { Text(stringResource(R.string.nav_home)) }, colors = navItemColors
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == ROUTE_SEARCH, onClick = navigateSearch,
-                                icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                label = { Text(stringResource(R.string.nav_search)) }, colors = navItemColors
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == ROUTE_LIBRARY, onClick = navigateLibrary,
-                                icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null) },
-                                label = { Text(stringResource(R.string.nav_library)) }, colors = navItemColors
+            val shellBackdrop = rememberLayerBackdrop()
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isLiquidGlass) Modifier.layerBackdrop(shellBackdrop) else Modifier)
+                        .background(ambientWash)
+                        .statusBarsPadding()
+                ) {
+                    mainContent(Modifier.fillMaxSize())
+                }
+                if (!showNowPlaying) {
+                    CompositionLocalProvider(
+                        LocalLiquidGlassBackdrop provides if (isLiquidGlass) shellBackdrop else null
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 8.dp)
+                        ) {
+                            if (playbackState.currentTrack != null) {
+                                val activeLiked = playbackState.currentTrack?.id in extrasState.likedTrackIds
+                                MiniPlayerBar(
+                                    playbackState = playbackState,
+                                    positionMsFlow = playerViewModel.positionMs,
+                                    palette = effectivePlayerPalette,
+                                    isLiked = activeLiked,
+                                    onToggleLike = { playbackState.currentTrack?.let(container.playbackExtrasCoordinator::toggleLike) },
+                                    onOpenNowPlaying = { showNowPlaying = true },
+                                    onTogglePlayPause = playerViewModel::togglePlayPause,
+                                    onSkipNext = playerViewModel::skipNext,
+                                    onSkipPrevious = playerViewModel::skipPrevious
+                                )
+                            }
+                            YtmaFloatingBottomBar(
+                                currentRoute = currentRoute,
+                                accentColor = resolvedAccent,
+                                onSelectHome = navigateHome,
+                                onSelectSearch = navigateSearch,
+                                onSelectLibrary = navigateLibrary,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                     }
                 }
-            ) { innerPadding ->
-                mainContent(Modifier.fillMaxSize().padding(innerPadding))
             }
         }
 
@@ -549,7 +911,7 @@ fun YtmaRootScreen(container: AppContainer) {
                 positionMsFlow = playerViewModel.positionMs,
                 bufferedFractionFlow = playerViewModel.bufferedFraction,
                 extrasState = extrasState,
-                palette = palette,
+                palette = effectivePlayerPalette,
                 backdropStyle = libraryState.backdropStyle,
                 beatPulseEnabled = libraryState.beatPulseEnabled,
                 visualizerEnabled = libraryState.visualizerEnabled,
@@ -564,10 +926,29 @@ fun YtmaRootScreen(container: AppContainer) {
                 onDownloadTrack = openDownloadTrack, onOpenEqualizer = { showEqualizerSheet = true },
                 onOpenAudioTuning = { showAudioTuningSheet = true },
                 onOpenQueue = { showQueueSheet = true },
+                onOpenTrackDetails = { trackForDetails = playbackState.currentTrack },
+                onOpenCastSheet = {
+                    showCastSheet = true
+                    container.dlnaCastController.scanDevices()
+                },
+                isCasting = castState.isCasting,
+                castDeviceName = castState.connectedDevice?.friendlyName,
+                onPlayNext = playNextWithFeedback,
+                onAddToQueue = playerViewModel::addToQueue,
+                onStartRadio = playerViewModel::startRadio,
+                onTogglePinSpeedDial = homeViewModel::togglePinTrack,
+                isPinnedToSpeedDial = playbackState.currentTrack?.let { t -> homeState.speedDialItems.any { it.id == "track_${t.id}" } } ?: false,
                 onOpenArtist = openArtist,
                 onOpenAlbum = openCollectionById,
                 onAdjustLyricsOffset = container.playbackExtrasCoordinator::adjustLyricsOffset,
-                onResetLyricsOffset = container.playbackExtrasCoordinator::resetLyricsOffset
+                onResetLyricsOffset = container.playbackExtrasCoordinator::resetLyricsOffset,
+                onTogglePerTrackLyricsOffset = container.playbackExtrasCoordinator::setPerTrackLyricsOffsetMode,
+                onToggleLyricsRomanization = container.playbackExtrasCoordinator::setLyricsRomanizationEnabled,
+                onToggleLyricsTranslation = container.playbackExtrasCoordinator::setLyricsTranslationEnabled,
+                onSelectLyricsTranslationLang = container.playbackExtrasCoordinator::setLyricsTranslationLang,
+                onSelectLyricsFontSize = container.playbackExtrasCoordinator::setLyricsFontSize,
+                onSelectLyricsFontWeight = container.playbackExtrasCoordinator::setLyricsFontWeight,
+                onSelectLyricsAlignment = container.playbackExtrasCoordinator::setLyricsAlignment
             )
         }
 
@@ -576,12 +957,29 @@ fun YtmaRootScreen(container: AppContainer) {
             equalizerState = equalizerState,
             appVersionName = container.appUpdateManager.currentVersion,
             availableUpdate = availableUpdate,
-            accentColor = palette.accent,
+            updateDownloadState = updateDownloadState,
+            accentColor = resolvedAccent,
             snackbarHostState = snackbarHostState, uiScope = uiScope, showQueueSheet = showQueueSheet,
-            showAccountSheet = showAccountSheet, showEqualizerSheet = showEqualizerSheet,
+            showEqualizerSheet = showEqualizerSheet,
             showAudioTuningSheet = showAudioTuningSheet, showRecapSheet = showRecapSheet,
             showCreatePlaylistDialog = showCreatePlaylistDialog, showQualityOnlyDialog = showQualityOnlyDialog,
-            oledSaverActive = oledSaverActive, trackForPlaylist = trackForPlaylist, pendingDownload = pendingDownload,
+            showHomeCustomizeSheet = showHomeCustomizeSheet,
+            showLocalFoldersSheet = showLocalFoldersSheet,
+            showPlaylistImportDialog = showPlaylistImportDialog,
+            importPlaylistTitle = importPlaylistTitle,
+            importSpotifyUrl = importSpotifyUrl,
+            isImportingPlaylist = isImportingPlaylist,
+            importMatchProgress = importMatchProgress,
+            importMatchedItems = importMatchedItems,
+            importErrorMessage = importErrorMessage,
+            orderedHomeShelfTitles = homeViewModel.orderedShelfTitles(),
+            hiddenHomeShelfTitles = homeState.layoutPreferences.hiddenShelfTitles,
+            oledSaverActive = oledSaverActive, trackForPlaylist = trackForPlaylist,
+            trackForDetails = trackForDetails,
+            downloadedTracks = downloadedTracks,
+            showCastSheet = showCastSheet,
+            castState = castState,
+            pendingDownload = pendingDownload,
             onDismissQueue = { showQueueSheet = false },
             onSelectQueueIndex = playerViewModel::playQueueIndex,
             onRemoveQueueIndex = playerViewModel::removeFromQueue,
@@ -596,7 +994,24 @@ fun YtmaRootScreen(container: AppContainer) {
                     showQueueSheet = false
                 }
             },
-            onDismissAccount = { showAccountSheet = false },
+            onToggleSmartShuffle = playerViewModel::setSmartShuffleEnabled,
+            onToggleShuffle = playerViewModel::toggleShuffle,
+            onSetAbLoopStart = playerViewModel::setAbLoopStart,
+            onSetAbLoopEnd = playerViewModel::setAbLoopEnd,
+            onClearAbLoop = playerViewModel::clearAbLoop,
+            onToggleTrackAudioMemory = playerViewModel::setRememberAudioForCurrentTrack,
+            onDismissHomeCustomize = { showHomeCustomizeSheet = false },
+            onToggleHomeShelfVisibility = homeViewModel::toggleShelfVisibility,
+            onMoveHomeShelf = homeViewModel::moveShelf,
+            onResetHomeLayout = homeViewModel::resetHomeLayout,
+            onDismissLocalFolders = { showLocalFoldersSheet = false },
+            onSelectLocalFolderMode = libraryViewModel::setLocalFolderFilterMode,
+            onToggleLocalFolder = libraryViewModel::toggleLocalFolderInActiveList,
+            onAddCustomLocalFolder = libraryViewModel::addCustomLocalFolderRule,
+            onToggleLocalHideShortClips = libraryViewModel::setLocalHideShortClips,
+            onApplyVoiceNotesPreset = libraryViewModel::applyExcludeVoiceNotesPreset,
+            onResetLocalFolderFilter = libraryViewModel::resetLocalFolderFilter,
+            onDismissAccount = { },
             onToggleSponsorBlock = container.playbackExtrasCoordinator::setSponsorBlockEnabled,
             onToggleWifiOnly = libraryViewModel::setWifiOnlyDownloads,
             onToggleBluetoothAutoResume = libraryViewModel::setBluetoothAutoResume,
@@ -611,14 +1026,78 @@ fun YtmaRootScreen(container: AppContainer) {
             onToggleVisualizer = libraryViewModel::setVisualizerEnabled,
             onToggleAmoledTheme = libraryViewModel::setAmoledThemeEnabled,
             onSelectAmbientIntensity = libraryViewModel::setAmbientIntensity,
+            onSelectVisualStyle = libraryViewModel::setVisualStyle,
+            onSelectSurfaceMode = libraryViewModel::setSurfaceMode,
+            onSelectAccentPreset = libraryViewModel::setAccentPreset,
+            onSelectCornerStyle = libraryViewModel::setCornerStyle,
+            onSelectTextScale = libraryViewModel::setTextScale,
             onExportBackupClick = { exportBackupLauncher.launch("ytma_respaldo.json") },
             onImportBackupClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+            onImportPlaylistClick = {
+                importSpotifyUrl = ""
+                importMatchedItems = emptyList()
+                importErrorMessage = null
+                showPlaylistImportDialog = true
+            },
+            onPickImportPlaylistFile = { importPlaylistFileLauncher.launch(arrayOf("audio/x-mpegurl", "text/csv", "text/plain", "*/*")) },
+            onImportSpotifyPlaylistUrl = startSpotifyPlaylistImport,
+            onSelectImportCandidate = { itemIdx, candIdx ->
+                importMatchedItems = importMatchedItems.mapIndexed { idx, item ->
+                    if (idx == itemIdx) item.copy(selectedCandidateIndex = candIdx) else item
+                }
+            },
+            onConfirmSaveImportedPlaylist = { title, tracks ->
+                libraryViewModel.saveTracksAsPlaylist(title, tracks) { count ->
+                    uiScope.launch { snackbarHostState.showSnackbar("Playlist \"$title\" importada ($count canciones)") }
+                }
+                showPlaylistImportDialog = false
+                importMatchedItems = emptyList()
+            },
+            onDismissPlaylistImport = { showPlaylistImportDialog = false; importMatchedItems = emptyList(); importErrorMessage = null },
+            onToggleWeeklyBackup = libraryViewModel::setWeeklyBackupEnabled,
+            onChooseWeeklyBackupFolder = { weeklyBackupFolderLauncher.launch(null) },
+            onRunWeeklyBackupNow = {
+                libraryViewModel.runWeeklyBackupNow(context) { result ->
+                    uiScope.launch {
+                        val msg = result.fold(
+                            onSuccess = { name -> "Respaldo guardado: $name" },
+                            onFailure = { error -> error.message ?: "No se pudo respaldar" }
+                        )
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                }
+            },
+            onToggleListenBrainz = libraryViewModel::setListenBrainzEnabled,
+            onSaveListenBrainzToken = libraryViewModel::saveAndValidateListenBrainzToken,
+            onClearListenBrainzToken = libraryViewModel::clearListenBrainzToken,
+            onDismissTrackDetails = { trackForDetails = null },
+            onManageLocalFoldersFromDetails = { showLocalFoldersSheet = true },
+            onDismissCastSheet = { showCastSheet = false },
+            onRescanCastDevices = container.dlnaCastController::scanDevices,
+            onSelectCastDevice = { device ->
+                val track = playbackState.currentTrack
+                val stream = playbackState.activeStream
+                if (track != null && stream != null) {
+                    container.dlnaCastController.castStream(device, track, stream) {
+                        uiScope.launch {
+                            if (playbackState.isPlaying) {
+                                playerViewModel.togglePlayPause()
+                            }
+                        }
+                    }
+                }
+            },
+            onCastPlay = container.dlnaCastController::sendPlay,
+            onCastPause = container.dlnaCastController::sendPause,
+            onCastStopAndDisconnect = container.dlnaCastController::sendStopAndDisconnect,
             onOpenQualityDialog = { showQualityOnlyDialog = true },
             onOpenEqualizer = { showEqualizerSheet = true },
             onCheckUpdatesClick = container.appUpdateManager::checkNowManual,
-            onDownloadUpdateClick = { info ->
+            onDownloadUpdateClick = container.appUpdateManager::downloadAndVerifyUpdate,
+            onInstallUpdateClick = container.appUpdateManager::installDownloadedUpdate,
+            onOpenUpdateBrowserClick = { info ->
                 container.appUpdateManager.dismissUpdateDialog()
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.targetOpenUrl))) }
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.releasePageUrl))) }
             },
             onDismissUpdateDialog = container.appUpdateManager::dismissUpdateDialog,
             onDismissEqualizer = { showEqualizerSheet = false },
@@ -637,6 +1116,9 @@ fun YtmaRootScreen(container: AppContainer) {
             onEqBandChange = container.audioEqualizerController::setBandLevel,
             onEqBassBoostChange = container.audioEqualizerController::setBassBoostPercent,
             onEqVirtualizerChange = container.audioEqualizerController::setVirtualizerPercent,
+            onEqBalanceChange = container.audioEqualizerController::setBalance,
+            onEqMonoChange = container.audioEqualizerController::setMonoEnabled,
+            onEqCrossfeedChange = container.audioEqualizerController::setCrossfeedPercent,
             onEqResetFlat = container.audioEqualizerController::resetFlat,
             onChooseDownloadFolder = { queuedDownloadForFolder = null; folderPickerLauncher.launch(null) },
             onResetDownloadFolder = { libraryViewModel.setDownloadTreeUri(null) },
@@ -647,14 +1129,42 @@ fun YtmaRootScreen(container: AppContainer) {
             onSignInClick = { loginLauncher.launch(Intent(context, WebViewLoginActivity::class.java)) },
             onSignOutClick = { libraryViewModel.signOut { homeViewModel.retry() } },
             onAddTrackToExistingPlaylist = { playlistId, title ->
-                val target = trackForPlaylist ?: return@YtmaRootOverlays
-                libraryViewModel.addTrackToPlaylist(playlistId, target) { added ->
-                    uiScope.launch { snackbarHostState.showSnackbar(if (added) "Guardada en $title" else "Ya estaba en $title") }
+                val batch = batchTracksForPlaylist
+                if (batch.isNotEmpty()) {
+                    var addedCount = 0
+                    batch.forEachIndexed { idx, item ->
+                        libraryViewModel.addTrackToPlaylist(playlistId, item) { added ->
+                            if (added) addedCount += 1
+                            if (idx == batch.lastIndex) {
+                                uiScope.launch { snackbarHostState.showSnackbar("$addedCount/${batch.size} guardadas en $title") }
+                            }
+                        }
+                    }
+                    batchTracksForPlaylist = emptyList()
+                    trackForPlaylist = null
+                } else {
+                    val target = trackForPlaylist ?: return@YtmaRootOverlays
+                    libraryViewModel.addTrackToPlaylist(playlistId, target) { added ->
+                        uiScope.launch { snackbarHostState.showSnackbar(if (added) "Guardada en $title" else "Ya estaba en $title") }
+                    }
+                    trackForPlaylist = null
                 }
+            },
+            onOpenCreatePlaylist = { showCreatePlaylistDialog = true },
+            onDismissPlaylistSheet = { batchTracksForPlaylist = emptyList(); trackForPlaylist = null },
+            onCreatePlaylist = { title ->
+                val batch = batchTracksForPlaylist
+                if (batch.isNotEmpty()) {
+                    libraryViewModel.saveTracksAsPlaylist(title, batch) { count ->
+                        uiScope.launch { snackbarHostState.showSnackbar("Playlist \"$title\" creada ($count canciones)") }
+                    }
+                } else {
+                    libraryViewModel.createPlaylist(title, trackForPlaylist)
+                }
+                showCreatePlaylistDialog = false
+                batchTracksForPlaylist = emptyList()
                 trackForPlaylist = null
             },
-            onOpenCreatePlaylist = { showCreatePlaylistDialog = true }, onDismissPlaylistSheet = { trackForPlaylist = null },
-            onCreatePlaylist = { title -> libraryViewModel.createPlaylist(title, trackForPlaylist); showCreatePlaylistDialog = false; trackForPlaylist = null },
             onDismissCreatePlaylist = { showCreatePlaylistDialog = false },
             onConfirmDownload = { request, format, quality, alwaysUse ->
                 libraryViewModel.setDownloadPreferences(format, quality, alwaysUse)
@@ -664,7 +1174,6 @@ fun YtmaRootScreen(container: AppContainer) {
             onDismissDownload = { pendingDownload = null },
             onConfirmDefaultQuality = { format, quality, alwaysUse ->
                 libraryViewModel.setDownloadPreferences(format, quality, alwaysUse)
-                container.queuePreloader.triggerRefresh()
                 showQualityOnlyDialog = false
             },
             onDismissQualityDialog = { showQualityOnlyDialog = false },
@@ -676,7 +1185,7 @@ fun YtmaRootScreen(container: AppContainer) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (showNowPlaying) 24.dp else 96.dp, start = 12.dp, end = 12.dp)
+                .padding(bottom = if (showNowPlaying) 24.dp else 148.dp, start = 12.dp, end = 12.dp)
         )
     }
     }

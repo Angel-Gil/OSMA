@@ -6,13 +6,38 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import com.ytma.app.constants.PlaybackConstants
+import com.ytma.app.domain.model.AccentColorPreset
 import com.ytma.app.domain.model.AmbientIntensity
+import com.ytma.app.domain.model.AppVisualStyle
+import com.ytma.app.domain.model.AudioOutputProfile
 import com.ytma.app.domain.model.AudioOutputRoute
 import com.ytma.app.domain.model.AudioQuality
+import com.ytma.app.domain.model.CollectionSummary
+import com.ytma.app.domain.model.CollectionType
+import com.ytma.app.domain.model.CornerStyle
 import com.ytma.app.domain.model.DownloadFormat
+import com.ytma.app.domain.model.EntityReference
 import com.ytma.app.domain.model.EqualizerPreset
+import com.ytma.app.domain.model.FolderFilterMode
+import com.ytma.app.domain.model.HomeLayoutPreferences
+import com.ytma.app.domain.model.LocalFolderFilterConfig
+import com.ytma.app.domain.model.LocalLibraryFilter
+import com.ytma.app.domain.model.LyricsAlignmentPref
+import com.ytma.app.domain.model.LyricsAppearanceConfig
+import com.ytma.app.domain.model.LyricsFontSizePref
+import com.ytma.app.domain.model.LyricsFontWeightPref
 import com.ytma.app.domain.model.PlayerBackdropStyle
+import com.ytma.app.domain.model.PlayerColorSource
 import com.ytma.app.domain.model.RefreshRatePreference
+import com.ytma.app.domain.model.SpeedDialItem
+import com.ytma.app.domain.model.SpeedDialItemType
+import com.ytma.app.domain.model.TextScalePreference
+import com.ytma.app.domain.model.ThemeSurfaceMode
+import com.ytma.app.domain.model.ThumbnailImage
+import com.ytma.app.domain.model.Track
+import com.ytma.app.domain.model.TrackAudioMemory
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -27,28 +52,62 @@ class SecureSessionStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun saveCookie(cookie: String) {
-        if (cookie.isBlank()) {
-            clearCookie()
+        saveEncryptedSecret(KEY_COOKIE_IV, KEY_COOKIE_DATA, cookie)
+    }
+
+    fun loadCookie(): String? = loadEncryptedSecret(KEY_COOKIE_IV, KEY_COOKIE_DATA)
+
+    fun clearCookie() {
+        clearEncryptedSecret(KEY_COOKIE_IV, KEY_COOKIE_DATA)
+    }
+
+    fun saveListenBrainzToken(token: String) {
+        saveEncryptedSecret(KEY_LB_TOKEN_IV, KEY_LB_TOKEN_DATA, token.trim())
+    }
+
+    fun loadListenBrainzToken(): String? = loadEncryptedSecret(KEY_LB_TOKEN_IV, KEY_LB_TOKEN_DATA)
+
+    fun clearListenBrainzToken() {
+        clearEncryptedSecret(KEY_LB_TOKEN_IV, KEY_LB_TOKEN_DATA)
+        prefs.edit().remove(KEY_LB_USERNAME).putBoolean(KEY_LB_ENABLED, false).apply()
+    }
+
+    fun isListenBrainzEnabled(): Boolean = prefs.getBoolean(KEY_LB_ENABLED, false)
+
+    fun setListenBrainzEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LB_ENABLED, enabled).apply()
+    }
+
+    fun getListenBrainzUsername(): String? =
+        prefs.getString(KEY_LB_USERNAME, null)?.takeIf { it.isNotBlank() }
+
+    fun setListenBrainzUsername(username: String?) {
+        prefs.edit().putString(KEY_LB_USERNAME, username?.takeIf { it.isNotBlank() }).apply()
+    }
+
+    private fun saveEncryptedSecret(ivKey: String, dataKey: String, value: String) {
+        if (value.isBlank()) {
+            clearEncryptedSecret(ivKey, dataKey)
             return
         }
         runCatching {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val encrypted = cipher.doFinal(cookie.toByteArray(Charsets.UTF_8))
+            val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
             val ivBase64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
             val dataBase64 = Base64.encodeToString(encrypted, Base64.NO_WRAP)
             prefs.edit()
-                .putString(KEY_COOKIE_IV, ivBase64)
-                .putString(KEY_COOKIE_DATA, dataBase64)
+                .putString(ivKey, ivBase64)
+                .putString(dataKey, dataBase64)
                 .apply()
         }.onFailure { error ->
-            Log.e(PlaybackConstants.LOG_TAG, "No se pudo cifrar la sesion", error)
+            Log.e(PlaybackConstants.LOG_TAG, "No se pudo cifrar secreto local", error)
         }
     }
 
-    fun loadCookie(): String? {
-        val ivBase64 = prefs.getString(KEY_COOKIE_IV, null) ?: return null
-        val dataBase64 = prefs.getString(KEY_COOKIE_DATA, null) ?: return null
+    private fun loadEncryptedSecret(ivKey: String, dataKey: String): String? {
+        val ivBase64 = prefs.getString(ivKey, null) ?: return null
+        val dataBase64 = prefs.getString(dataKey, null) ?: return null
         return runCatching {
             val iv = Base64.decode(ivBase64, Base64.NO_WRAP)
             val encrypted = Base64.decode(dataBase64, Base64.NO_WRAP)
@@ -56,16 +115,13 @@ class SecureSessionStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(encrypted), Charsets.UTF_8)
         }.onFailure { error ->
-            Log.w(PlaybackConstants.LOG_TAG, "Sesion cifrada invalida; limpiando", error)
-            clearCookie()
+            Log.w(PlaybackConstants.LOG_TAG, "Secreto cifrado invalido; limpiando", error)
+            clearEncryptedSecret(ivKey, dataKey)
         }.getOrNull()
     }
 
-    fun clearCookie() {
-        prefs.edit()
-            .remove(KEY_COOKIE_IV)
-            .remove(KEY_COOKIE_DATA)
-            .apply()
+    private fun clearEncryptedSecret(ivKey: String, dataKey: String) {
+        prefs.edit().remove(ivKey).remove(dataKey).apply()
     }
 
     fun isSponsorBlockEnabled(): Boolean = prefs.getBoolean(KEY_SPONSOR_BLOCK, true)
@@ -79,6 +135,15 @@ class SecureSessionStore(context: Context) {
 
     fun setPreferredQuality(quality: AudioQuality) {
         prefs.edit().putString(KEY_PREFERRED_QUALITY, quality.storageKey).apply()
+    }
+
+    fun getDownloadQuality(): AudioQuality {
+        val raw = prefs.getString(KEY_DOWNLOAD_QUALITY, null)
+        return if (raw != null) AudioQuality.fromStorageKey(raw) else getPreferredQuality()
+    }
+
+    fun setDownloadQuality(quality: AudioQuality) {
+        prefs.edit().putString(KEY_DOWNLOAD_QUALITY, quality.storageKey).apply()
     }
 
     fun getDownloadTreeUri(): String? = prefs.getString(KEY_DOWNLOAD_TREE_URI, null)?.takeIf { it.isNotBlank() }
@@ -149,6 +214,241 @@ class SecureSessionStore(context: Context) {
 
     fun setVirtualizerPercent(percent: Int, route: AudioOutputRoute = AudioOutputRoute.SPEAKER) {
         prefs.edit().putInt("${KEY_VIRTUALIZER_PERCENT}_${route.key}", percent.coerceIn(0, 100)).apply()
+    }
+
+    // Perfiles independientes por dispositivo de salida (altavoz, audifonos cableados o Bluetooth especifico).
+    fun isEqEnabled(profile: AudioOutputProfile): Boolean {
+        val profileKey = "${KEY_EQ_ENABLED}_${profile.key}"
+        return if (prefs.contains(profileKey)) {
+            prefs.getBoolean(profileKey, false)
+        } else {
+            isEqEnabled(profile.legacyRoute)
+        }
+    }
+
+    fun setEqEnabled(enabled: Boolean, profile: AudioOutputProfile) {
+        prefs.edit().putBoolean("${KEY_EQ_ENABLED}_${profile.key}", enabled).apply()
+    }
+
+    fun getEqPreset(profile: AudioOutputProfile): EqualizerPreset {
+        val raw = prefs.getString("${KEY_EQ_PRESET}_${profile.key}", null)
+        return if (raw != null) EqualizerPreset.fromStorageKey(raw) else getEqPreset(profile.legacyRoute)
+    }
+
+    fun setEqPreset(preset: EqualizerPreset, profile: AudioOutputProfile) {
+        prefs.edit().putString("${KEY_EQ_PRESET}_${profile.key}", preset.name).apply()
+    }
+
+    fun getEqBandLevelsMb(profile: AudioOutputProfile): List<Int> {
+        val raw = prefs.getString("${KEY_EQ_BANDS}_${profile.key}", null)
+            ?: return emptyList()
+        val parsed = raw.split(',').mapNotNull { it.trim().toIntOrNull() }
+        return if (parsed.size == 10) parsed else emptyList()
+    }
+
+    fun setEqBandLevelsMb(levels: List<Int>, profile: AudioOutputProfile) {
+        prefs.edit().putString("${KEY_EQ_BANDS}_${profile.key}", levels.joinToString(",")).apply()
+    }
+
+    fun getBassBoostPercent(profile: AudioOutputProfile): Int {
+        val key = "${KEY_BASS_BOOST_PERCENT}_${profile.key}"
+        return if (prefs.contains(key)) {
+            prefs.getInt(key, 0).coerceIn(0, 100)
+        } else {
+            getBassBoostPercent(profile.legacyRoute)
+        }
+    }
+
+    fun setBassBoostPercent(percent: Int, profile: AudioOutputProfile) {
+        prefs.edit().putInt("${KEY_BASS_BOOST_PERCENT}_${profile.key}", percent.coerceIn(0, 100)).apply()
+    }
+
+    fun getVirtualizerPercent(profile: AudioOutputProfile): Int {
+        val key = "${KEY_VIRTUALIZER_PERCENT}_${profile.key}"
+        return if (prefs.contains(key)) {
+            prefs.getInt(key, 0).coerceIn(0, 100)
+        } else {
+            getVirtualizerPercent(profile.legacyRoute)
+        }
+    }
+
+    fun setVirtualizerPercent(percent: Int, profile: AudioOutputProfile) {
+        prefs.edit().putInt("${KEY_VIRTUALIZER_PERCENT}_${profile.key}", percent.coerceIn(0, 100)).apply()
+    }
+
+    fun getBalance(profile: AudioOutputProfile): Float =
+        prefs.getFloat("${KEY_BALANCE}_${profile.key}", 0f).coerceIn(-1f, 1f)
+
+    fun setBalance(balance: Float, profile: AudioOutputProfile) {
+        prefs.edit().putFloat("${KEY_BALANCE}_${profile.key}", balance.coerceIn(-1f, 1f)).apply()
+    }
+
+    fun isMonoEnabled(profile: AudioOutputProfile): Boolean =
+        prefs.getBoolean("${KEY_MONO}_${profile.key}", false)
+
+    fun setMonoEnabled(enabled: Boolean, profile: AudioOutputProfile) {
+        prefs.edit().putBoolean("${KEY_MONO}_${profile.key}", enabled).apply()
+    }
+
+    fun getCrossfeedPercent(profile: AudioOutputProfile): Int =
+        prefs.getInt("${KEY_CROSSFEED}_${profile.key}", 0).coerceIn(0, 100)
+
+    fun setCrossfeedPercent(percent: Int, profile: AudioOutputProfile) {
+        prefs.edit().putInt("${KEY_CROSSFEED}_${profile.key}", percent.coerceIn(0, 100)).apply()
+    }
+
+    fun isSmartShuffleEnabled(): Boolean = prefs.getBoolean(KEY_SMART_SHUFFLE_ENABLED, false)
+
+    fun setSmartShuffleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SMART_SHUFFLE_ENABLED, enabled).apply()
+    }
+
+    fun getTrackAudioMemory(videoId: String): TrackAudioMemory? {
+        val root = readTrackMemoryJson()
+        val obj = root.optJSONObject(videoId) ?: return null
+        return TrackAudioMemory(
+            speed = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2f),
+            pitch = obj.optDouble("pitch", 1.0).toFloat().coerceIn(0.5f, 2f),
+            skipSilence = obj.optBoolean("skipSilence", false),
+            balance = obj.optDouble("balance", 0.0).toFloat().coerceIn(-1f, 1f),
+            monoEnabled = obj.optBoolean("mono", false),
+            crossfeedPercent = obj.optInt("crossfeed", 0).coerceIn(0, 100)
+        )
+    }
+
+    fun saveTrackAudioMemory(videoId: String, memory: TrackAudioMemory) {
+        val root = readTrackMemoryJson()
+        if (root.length() >= MAX_TRACK_MEMORY_ENTRIES && !root.has(videoId)) {
+            val oldest = root.keys().asSequence().firstOrNull()
+            if (oldest != null) root.remove(oldest)
+        }
+        val obj = JSONObject()
+            .put("speed", memory.speed.toDouble())
+            .put("pitch", memory.pitch.toDouble())
+            .put("skipSilence", memory.skipSilence)
+            .put("balance", memory.balance.toDouble())
+            .put("mono", memory.monoEnabled)
+            .put("crossfeed", memory.crossfeedPercent)
+        root.put(videoId, obj)
+        prefs.edit().putString(KEY_TRACK_AUDIO_MEMORY, root.toString()).apply()
+    }
+
+    fun removeTrackAudioMemory(videoId: String) {
+        val root = readTrackMemoryJson()
+        if (root.remove(videoId) != null) {
+            prefs.edit().putString(KEY_TRACK_AUDIO_MEMORY, root.toString()).apply()
+        }
+    }
+
+    private fun readTrackMemoryJson(): JSONObject = runCatching {
+        val raw = prefs.getString(KEY_TRACK_AUDIO_MEMORY, null) ?: return JSONObject()
+        JSONObject(raw)
+    }.getOrDefault(JSONObject())
+
+    fun getSpeedDialItems(): List<SpeedDialItem> = runCatching {
+        val raw = prefs.getString(KEY_SPEED_DIAL, null) ?: return emptyList()
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val type = runCatching { SpeedDialItemType.valueOf(obj.optString("type")) }.getOrNull() ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val title = obj.optString("title")
+                val subtitle = obj.optString("subtitle")
+                val art = obj.optString("artworkUrl").takeIf { it.isNotBlank() }
+                val track = obj.optJSONObject("track")?.let { t ->
+                    val artistName = t.optString("artist")
+                    val artistId = t.optString("artistId").takeIf { it.isNotBlank() }
+                    val thumbs = art?.let { listOf(ThumbnailImage(it, 480, 480)) }.orEmpty()
+                    Track(
+                        id = t.optString("id"),
+                        title = t.optString("title"),
+                        artists = listOf(EntityReference(artistName, artistId)),
+                        album = t.optString("album").takeIf { it.isNotBlank() }?.let { EntityReference(it, t.optString("albumId").takeIf(String::isNotBlank)) },
+                        durationSeconds = t.optInt("duration", -1).takeIf { it >= 0 },
+                        thumbnails = thumbs,
+                        isExplicit = t.optBoolean("explicit", false)
+                    )
+                }
+                val collection = obj.optJSONObject("collection")?.let { c ->
+                    val cType = runCatching { CollectionType.valueOf(c.optString("type")) }.getOrDefault(CollectionType.PLAYLIST)
+                    val thumbs = art?.let { listOf(ThumbnailImage(it, 480, 480)) }.orEmpty()
+                    CollectionSummary(
+                        browseId = c.optString("browseId"),
+                        playlistId = c.optString("playlistId").takeIf { it.isNotBlank() },
+                        title = c.optString("title"),
+                        subtitle = c.optString("subtitle"),
+                        type = cType,
+                        thumbnails = thumbs
+                    )
+                }
+                add(
+                    SpeedDialItem(
+                        id = id,
+                        type = type,
+                        title = title,
+                        subtitle = subtitle,
+                        artworkUrl = art,
+                        track = track,
+                        collection = collection,
+                        artistBrowseId = obj.optString("artistBrowseId").takeIf { it.isNotBlank() }
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveSpeedDialItems(items: List<SpeedDialItem>) {
+        val array = JSONArray()
+        items.take(MAX_SPEED_DIAL_ITEMS).forEach { item ->
+            val obj = JSONObject()
+                .put("id", item.id)
+                .put("type", item.type.name)
+                .put("title", item.title)
+                .put("subtitle", item.subtitle)
+                .put("artworkUrl", item.artworkUrl.orEmpty())
+                .put("artistBrowseId", item.artistBrowseId.orEmpty())
+            item.track?.let { t ->
+                val tObj = JSONObject()
+                    .put("id", t.id)
+                    .put("title", t.title)
+                    .put("artist", t.artistDisplay)
+                    .put("artistId", t.artists.firstOrNull()?.browseId.orEmpty())
+                    .put("album", t.album?.name.orEmpty())
+                    .put("albumId", t.album?.browseId.orEmpty())
+                    .put("duration", t.durationSeconds ?: -1)
+                    .put("explicit", t.isExplicit)
+                obj.put("track", tObj)
+            }
+            item.collection?.let { c ->
+                val cObj = JSONObject()
+                    .put("browseId", c.browseId)
+                    .put("playlistId", c.playlistId.orEmpty())
+                    .put("title", c.title)
+                    .put("subtitle", c.subtitle)
+                    .put("type", c.type.name)
+                obj.put("collection", cObj)
+            }
+            array.put(obj)
+        }
+        prefs.edit().putString(KEY_SPEED_DIAL, array.toString()).apply()
+    }
+
+    fun getHomeLayoutPreferences(): HomeLayoutPreferences = runCatching {
+        val raw = prefs.getString(KEY_HOME_LAYOUT, null) ?: return HomeLayoutPreferences()
+        val obj = JSONObject(raw)
+        val hiddenArr = obj.optJSONArray("hidden") ?: JSONArray()
+        val orderArr = obj.optJSONArray("order") ?: JSONArray()
+        val hidden = (0 until hiddenArr.length()).mapNotNull { hiddenArr.optString(it).takeIf(String::isNotBlank) }.toSet()
+        val order = (0 until orderArr.length()).mapNotNull { orderArr.optString(it).takeIf(String::isNotBlank) }
+        HomeLayoutPreferences(hiddenShelfTitles = hidden, shelfOrder = order)
+    }.getOrDefault(HomeLayoutPreferences())
+
+    fun saveHomeLayoutPreferences(layout: HomeLayoutPreferences) {
+        val obj = JSONObject()
+            .put("hidden", JSONArray(layout.hiddenShelfTitles.toList()))
+            .put("order", JSONArray(layout.shelfOrder))
+        prefs.edit().putString(KEY_HOME_LAYOUT, obj.toString()).apply()
     }
 
     fun getRefreshRatePreference(): RefreshRatePreference =
@@ -256,6 +556,169 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putLong(KEY_LYRICS_OFFSET_MS, offsetMs.coerceIn(-5000L, 5000L)).apply()
     }
 
+    fun getTrackLyricsOffsetMs(videoId: String): Long? {
+        val root = readJsonObject(KEY_PER_TRACK_LYRICS_OFFSETS)
+        return if (root.has(videoId)) root.optLong(videoId, 0L).coerceIn(-5000L, 5000L) else null
+    }
+
+    fun setTrackLyricsOffsetMs(videoId: String, offsetMs: Long) {
+        val root = readJsonObject(KEY_PER_TRACK_LYRICS_OFFSETS)
+        if (root.length() >= MAX_TRACK_MEMORY_ENTRIES && !root.has(videoId)) {
+            val oldest = root.keys().asSequence().firstOrNull()
+            if (oldest != null) root.remove(oldest)
+        }
+        root.put(videoId, offsetMs.coerceIn(-5000L, 5000L))
+        prefs.edit().putString(KEY_PER_TRACK_LYRICS_OFFSETS, root.toString()).apply()
+    }
+
+    fun removeTrackLyricsOffsetMs(videoId: String) {
+        val root = readJsonObject(KEY_PER_TRACK_LYRICS_OFFSETS)
+        if (root.remove(videoId) != null) {
+            prefs.edit().putString(KEY_PER_TRACK_LYRICS_OFFSETS, root.toString()).apply()
+        }
+    }
+
+    private fun readJsonObject(key: String): JSONObject = runCatching {
+        val raw = prefs.getString(key, null) ?: return JSONObject()
+        JSONObject(raw)
+    }.getOrDefault(JSONObject())
+
+    fun getAppVisualStyle(): AppVisualStyle =
+        AppVisualStyle.fromKey(prefs.getString(KEY_VISUAL_STYLE, null))
+
+    fun setAppVisualStyle(style: AppVisualStyle) {
+        prefs.edit().putString(KEY_VISUAL_STYLE, style.key).apply()
+    }
+
+    fun getThemeSurfaceMode(): ThemeSurfaceMode {
+        val raw = prefs.getString(KEY_SURFACE_MODE, null)
+        return if (raw != null) {
+            ThemeSurfaceMode.fromKey(raw)
+        } else if (prefs.getBoolean(KEY_AMOLED_THEME_ENABLED, false)) {
+            ThemeSurfaceMode.AMOLED
+        } else {
+            ThemeSurfaceMode.DARK
+        }
+    }
+
+    fun setThemeSurfaceMode(mode: ThemeSurfaceMode) {
+        prefs.edit()
+            .putString(KEY_SURFACE_MODE, mode.key)
+            .putBoolean(KEY_AMOLED_THEME_ENABLED, mode == ThemeSurfaceMode.AMOLED)
+            .apply()
+    }
+
+    fun getAccentColorPreset(): AccentColorPreset =
+        AccentColorPreset.fromKey(prefs.getString(KEY_ACCENT_PRESET, null))
+
+    fun setAccentColorPreset(preset: AccentColorPreset) {
+        prefs.edit().putString(KEY_ACCENT_PRESET, preset.key).apply()
+    }
+
+    fun getPlayerColorSource(): PlayerColorSource {
+        val raw = prefs.getString(KEY_PLAYER_COLOR_SOURCE, null)
+        if (raw != null) return PlayerColorSource.fromKey(raw)
+        val legacyAccent = prefs.getString(KEY_ACCENT_PRESET, null)
+        return if (legacyAccent.isNullOrBlank() || legacyAccent.equals("dynamic", ignoreCase = true)) {
+            PlayerColorSource.ALBUM_ART
+        } else {
+            PlayerColorSource.STATIC_THEME
+        }
+    }
+
+    fun setPlayerColorSource(source: PlayerColorSource) {
+        prefs.edit().putString(KEY_PLAYER_COLOR_SOURCE, source.key).apply()
+    }
+
+    fun getCornerStyle(): CornerStyle =
+        CornerStyle.fromKey(prefs.getString(KEY_CORNER_STYLE, null))
+
+    fun setCornerStyle(style: CornerStyle) {
+        prefs.edit().putString(KEY_CORNER_STYLE, style.key).apply()
+    }
+
+    fun getTextScalePreference(): TextScalePreference =
+        TextScalePreference.fromKey(prefs.getString(KEY_TEXT_SCALE, null))
+
+    fun setTextScalePreference(pref: TextScalePreference) {
+        prefs.edit().putString(KEY_TEXT_SCALE, pref.key).apply()
+    }
+
+    fun getLyricsAppearanceConfig(): LyricsAppearanceConfig = LyricsAppearanceConfig(
+        fontSize = LyricsFontSizePref.fromKey(prefs.getString(KEY_LYRICS_FONT_SIZE, null)),
+        fontWeight = LyricsFontWeightPref.fromKey(prefs.getString(KEY_LYRICS_FONT_WEIGHT, null)),
+        alignment = LyricsAlignmentPref.fromKey(prefs.getString(KEY_LYRICS_ALIGNMENT, null)),
+        showRomanization = prefs.getBoolean(KEY_LYRICS_ROMANIZATION, false),
+        showTranslation = prefs.getBoolean(KEY_LYRICS_TRANSLATION, false),
+        translationTargetLang = prefs.getString(KEY_LYRICS_TRANSLATION_LANG, "es") ?: "es"
+    )
+
+    fun saveLyricsAppearanceConfig(config: LyricsAppearanceConfig) {
+        prefs.edit()
+            .putString(KEY_LYRICS_FONT_SIZE, config.fontSize.key)
+            .putString(KEY_LYRICS_FONT_WEIGHT, config.fontWeight.key)
+            .putString(KEY_LYRICS_ALIGNMENT, config.alignment.key)
+            .putBoolean(KEY_LYRICS_ROMANIZATION, config.showRomanization)
+            .putBoolean(KEY_LYRICS_TRANSLATION, config.showTranslation)
+            .putString(KEY_LYRICS_TRANSLATION_LANG, config.translationTargetLang)
+            .apply()
+    }
+
+    fun getLocalFolderFilterConfig(): LocalFolderFilterConfig = runCatching {
+        val raw = prefs.getString(KEY_LOCAL_FOLDER_FILTER, null) ?: return LocalFolderFilterConfig()
+        val obj = JSONObject(raw)
+        val mode = FolderFilterMode.fromKey(obj.optString("mode"))
+        val whitelistArr = obj.optJSONArray("whitelist") ?: JSONArray()
+        val blacklistArr = obj.optJSONArray("blacklist")
+        val whitelist = (0 until whitelistArr.length())
+            .mapNotNull { whitelistArr.optString(it).takeIf(String::isNotBlank) }
+            .map(LocalLibraryFilter::normalizeFolderPath)
+            .toSet()
+        val blacklist = if (blacklistArr != null) {
+            (0 until blacklistArr.length())
+                .mapNotNull { blacklistArr.optString(it).takeIf(String::isNotBlank) }
+                .map(LocalLibraryFilter::normalizeFolderPath)
+                .toSet()
+        } else {
+            LocalFolderFilterConfig.DEFAULT_BLACKLIST_FOLDERS
+        }
+        LocalFolderFilterConfig(
+            mode = mode,
+            whitelistFolders = whitelist,
+            blacklistFolders = blacklist,
+            hideShortClips = obj.optBoolean("hideShortClips", true),
+            minDurationSeconds = obj.optInt("minDurationSeconds", 15).coerceIn(3, 120)
+        )
+    }.getOrDefault(LocalFolderFilterConfig())
+
+    fun saveLocalFolderFilterConfig(config: LocalFolderFilterConfig) {
+        val obj = JSONObject()
+            .put("mode", config.mode.key)
+            .put("whitelist", JSONArray(config.whitelistFolders.toList()))
+            .put("blacklist", JSONArray(config.blacklistFolders.toList()))
+            .put("hideShortClips", config.hideShortClips)
+            .put("minDurationSeconds", config.minDurationSeconds)
+        prefs.edit().putString(KEY_LOCAL_FOLDER_FILTER, obj.toString()).apply()
+    }
+
+    fun isWeeklyBackupEnabled(): Boolean = prefs.getBoolean(KEY_WEEKLY_BACKUP_ENABLED, false)
+
+    fun setWeeklyBackupEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WEEKLY_BACKUP_ENABLED, enabled).apply()
+    }
+
+    fun getWeeklyBackupTreeUri(): String? = prefs.getString(KEY_WEEKLY_BACKUP_TREE_URI, null)?.takeIf { it.isNotBlank() }
+
+    fun setWeeklyBackupTreeUri(uri: String?) {
+        prefs.edit().putString(KEY_WEEKLY_BACKUP_TREE_URI, uri).apply()
+    }
+
+    fun getLastWeeklyBackupMs(): Long = prefs.getLong(KEY_LAST_WEEKLY_BACKUP_MS, 0L)
+
+    fun setLastWeeklyBackupMs(timestampMs: Long) {
+        prefs.edit().putLong(KEY_LAST_WEEKLY_BACKUP_MS, timestampMs).apply()
+    }
+
     fun getRecentSearches(): List<String> {
         val raw = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return emptyList()
         return raw.split(RECENT_SEARCH_SEP).map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_RECENT_SEARCHES)
@@ -303,8 +766,13 @@ class SecureSessionStore(context: Context) {
         private const val PREFS_NAME = "ytma_secure_prefs"
         private const val KEY_COOKIE_IV = "cookie_iv"
         private const val KEY_COOKIE_DATA = "cookie_data"
+        private const val KEY_LB_TOKEN_IV = "lb_token_iv"
+        private const val KEY_LB_TOKEN_DATA = "lb_token_data"
+        private const val KEY_LB_ENABLED = "lb_scrobble_enabled"
+        private const val KEY_LB_USERNAME = "lb_username"
         private const val KEY_SPONSOR_BLOCK = "sponsor_block_enabled"
         private const val KEY_PREFERRED_QUALITY = "preferred_audio_quality"
+        private const val KEY_DOWNLOAD_QUALITY = "preferred_download_quality"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
         private const val KEY_ASK_DOWNLOAD_FOLDER = "ask_download_folder"
         private const val KEY_DOWNLOAD_FORMAT = "preferred_download_format"
@@ -314,6 +782,15 @@ class SecureSessionStore(context: Context) {
         private const val KEY_EQ_BANDS = "eq_band_levels_mb"
         private const val KEY_BASS_BOOST_PERCENT = "eq_bass_boost_percent"
         private const val KEY_VIRTUALIZER_PERCENT = "eq_virtualizer_percent"
+        private const val KEY_BALANCE = "eq_balance"
+        private const val KEY_MONO = "eq_mono_enabled"
+        private const val KEY_CROSSFEED = "eq_crossfeed_percent"
+        private const val KEY_SMART_SHUFFLE_ENABLED = "smart_shuffle_enabled"
+        private const val KEY_TRACK_AUDIO_MEMORY = "track_audio_memory_json"
+        private const val KEY_SPEED_DIAL = "home_speed_dial_json"
+        private const val KEY_HOME_LAYOUT = "home_layout_prefs_json"
+        private const val MAX_TRACK_MEMORY_ENTRIES = 200
+        private const val MAX_SPEED_DIAL_ITEMS = 18
         private const val KEY_REFRESH_RATE_PREF = "refresh_rate_preference"
         private const val KEY_BACKDROP_STYLE = "player_backdrop_style"
         private const val KEY_BEAT_PULSE_ENABLED = "beat_pulse_enabled"
@@ -331,6 +808,23 @@ class SecureSessionStore(context: Context) {
         private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
         private const val KEY_BT_AUTO_RESUME = "bluetooth_auto_resume"
         private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
+        private const val KEY_PER_TRACK_LYRICS_OFFSETS = "per_track_lyrics_offsets_json"
+        private const val KEY_VISUAL_STYLE = "app_visual_style"
+        private const val KEY_SURFACE_MODE = "theme_surface_mode"
+        private const val KEY_ACCENT_PRESET = "accent_color_preset"
+        private const val KEY_PLAYER_COLOR_SOURCE = "player_color_source"
+        private const val KEY_CORNER_STYLE = "corner_style_pref"
+        private const val KEY_TEXT_SCALE = "text_scale_pref"
+        private const val KEY_LYRICS_FONT_SIZE = "lyrics_font_size"
+        private const val KEY_LYRICS_FONT_WEIGHT = "lyrics_font_weight"
+        private const val KEY_LYRICS_ALIGNMENT = "lyrics_alignment"
+        private const val KEY_LYRICS_ROMANIZATION = "lyrics_romanization_enabled"
+        private const val KEY_LYRICS_TRANSLATION = "lyrics_translation_enabled"
+        private const val KEY_LYRICS_TRANSLATION_LANG = "lyrics_translation_lang"
+        private const val KEY_LOCAL_FOLDER_FILTER = "local_folder_filter_json"
+        private const val KEY_WEEKLY_BACKUP_ENABLED = "weekly_backup_enabled"
+        private const val KEY_WEEKLY_BACKUP_TREE_URI = "weekly_backup_tree_uri"
+        private const val KEY_LAST_WEEKLY_BACKUP_MS = "last_weekly_backup_ms"
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val RECENT_SEARCH_SEP = "\u001F"
         private const val MAX_RECENT_SEARCHES = 12

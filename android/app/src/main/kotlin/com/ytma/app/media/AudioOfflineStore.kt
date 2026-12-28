@@ -46,7 +46,9 @@ class AudioOfflineStore(
         val isHls: Boolean,
         val mimeType: String,
         val itag: Int,
+        val bitrateBps: Long?,
         val durationMs: Long,
+        val loudnessDb: Float?,
         var lastUsedMs: Long
     )
 
@@ -181,7 +183,9 @@ class AudioOfflineStore(
                 isHls = downloaded.isHls,
                 mimeType = if (downloaded.isHls) "application/x-mpegURL" else stream.mimeType,
                 itag = stream.itag,
+                bitrateBps = stream.bitrateBps,
                 durationMs = stream.durationMs,
+                loudnessDb = stream.loudnessDb,
                 lastUsedMs = System.currentTimeMillis()
             )
             preloadEntries[track.id] = entry
@@ -235,10 +239,10 @@ class AudioOfflineStore(
             sourceType = StreamSourceType.TEMP_PRELOADED,
             mimeType = preloaded.mimeType,
             itag = preloaded.itag,
-            bitrateBps = null,
+            bitrateBps = preloaded.bitrateBps,
             contentLength = preloaded.file.length().takeIf { !preloaded.isHls },
             durationMs = preloaded.durationMs,
-            loudnessDb = null
+            loudnessDb = preloaded.loudnessDb
         )
     }
 

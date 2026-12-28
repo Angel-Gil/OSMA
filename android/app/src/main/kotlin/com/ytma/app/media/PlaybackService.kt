@@ -16,6 +16,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -61,7 +62,10 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
         val beatMonitor = container.audioBeatMonitor
+        val eqController = container.audioEqualizerController
         activePlayerTag = 0
+        val dspProcessorA = TenBandDspAudioProcessor { eqController.activeDspConfig }
+        val dspProcessorB = TenBandDspAudioProcessor { eqController.activeDspConfig }
         val processorA = BeatAnalyzerAudioProcessor(beatMonitor) { activePlayerTag == 0 }
         val processorB = BeatAnalyzerAudioProcessor(beatMonitor) { activePlayerTag == 1 }
 
@@ -73,7 +77,7 @@ class PlaybackService : MediaLibraryService() {
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(processorA))
+                .setAudioProcessors(arrayOf(dspProcessorA, processorA))
                 .build()
         }
         val renderersFactoryB = object : DefaultRenderersFactory(this) {
@@ -84,20 +88,21 @@ class PlaybackService : MediaLibraryService() {
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(processorB))
+                .setAudioProcessors(arrayOf(dspProcessorB, processorB))
                 .build()
         }
 
         val player = ExoPlayer.Builder(this, renderersFactoryA)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setLoadControl(createFastLoadControl())
             .build()
         // Segundo reproductor auxiliar sin foco de audio para Crossfade A/B real sin micro-corte.
         val auxPlayer = ExoPlayer.Builder(this, renderersFactoryB)
             .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(true)
+            .setLoadControl(createFastLoadControl())
             .build()
-        val eqController = container.audioEqualizerController
         val sessionIdListener = object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (audioSessionId > 0) eqController.attachAudioSession(audioSessionId)
@@ -168,8 +173,25 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    private fun createFastLoadControl(): DefaultLoadControl =
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                FAST_MIN_BUFFER_MS,
+                FAST_MAX_BUFFER_MS,
+                FAST_BUFFER_FOR_PLAYBACK_MS,
+                FAST_BUFFER_AFTER_REBUFFER_MS
+            )
+            .build()
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaLibrarySession
+
+    companion object {
+        private const val FAST_MIN_BUFFER_MS = 15_000
+        private const val FAST_MAX_BUFFER_MS = 45_000
+        private const val FAST_BUFFER_FOR_PLAYBACK_MS = 400
+        private const val FAST_BUFFER_AFTER_REBUFFER_MS = 1_000
+    }
 
     override fun onDestroy() {
         val container = (application as YtmaApplication).container

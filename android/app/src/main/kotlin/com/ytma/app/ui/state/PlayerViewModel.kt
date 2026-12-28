@@ -24,6 +24,8 @@ class PlayerViewModel(
 
     fun addToQueue(track: Track) = queueManager.addToQueue(track)
 
+    fun addTracksToQueue(tracks: List<Track>) = queueManager.addTracksToQueue(tracks)
+
     fun togglePlayPause() = queueManager.togglePlayPause()
 
     fun seekTo(positionMs: Long) = queueManager.seekTo(positionMs)
@@ -57,6 +59,17 @@ class PlayerViewModel(
     fun setVolumeNormalization(enabled: Boolean) = queueManager.setVolumeNormalization(enabled)
 
     fun setAutoplayEnabled(enabled: Boolean) = queueManager.setAutoplayEnabled(enabled)
+
+    fun setSmartShuffleEnabled(enabled: Boolean) = queueManager.setSmartShuffleEnabled(enabled)
+
+    fun setAbLoopStart() = queueManager.setAbLoopStart()
+
+    fun setAbLoopEnd() = queueManager.setAbLoopEnd()
+
+    fun clearAbLoop() = queueManager.clearAbLoop()
+
+    fun setRememberAudioForCurrentTrack(remember: Boolean) =
+        queueManager.setRememberAudioForCurrentTrack(remember)
 
     fun resetAudioTuning() = queueManager.resetAudioTuning()
 

@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -42,8 +43,21 @@ fun AudioTuningSheet(
     onSkipSilenceChange: (Boolean) -> Unit,
     onCrossfadeChange: (Int) -> Unit,
     onVolumeNormChange: (Boolean) -> Unit,
+    onSmartShuffleChange: (Boolean) -> Unit = {},
+    onSetAbLoopStart: () -> Unit = {},
+    onSetAbLoopEnd: () -> Unit = {},
+    onClearAbLoop: () -> Unit = {},
+    onToggleTrackAudioMemory: (Boolean) -> Unit = {},
     onReset: () -> Unit
 ) {
+    val loopText = when {
+        playbackState.abLoopStartMs != null && playbackState.abLoopEndMs != null ->
+            "Activo: ${formatLoopMs(playbackState.abLoopStartMs)} ↔ ${formatLoopMs(playbackState.abLoopEndMs)}"
+        playbackState.abLoopStartMs != null ->
+            "Punto A: ${formatLoopMs(playbackState.abLoopStartMs)} (marca B)"
+        else -> "Inactivo"
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
@@ -110,6 +124,33 @@ fun AudioTuningSheet(
             }
             Spacer(modifier = Modifier.height(12.dp))
 
+            Text(
+                text = "Repetición A-B ($loopText)",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onSetAbLoopStart) { Text("Marcar A") }
+                OutlinedButton(onClick = onSetAbLoopEnd) { Text("Marcar B") }
+                if (playbackState.abLoopStartMs != null || playbackState.abLoopEndMs != null) {
+                    TextButton(onClick = onClearAbLoop) { Text("Limpiar", color = accentColor) }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+
+            TuningSwitchRow(
+                title = "Smart Shuffle",
+                subtitle = "Intercala recomendaciones afines en la cola",
+                checked = playbackState.smartShuffleEnabled,
+                onCheckedChange = onSmartShuffleChange
+            )
+            TuningSwitchRow(
+                title = "Recordar sonido de esta canción",
+                subtitle = "Guarda velocidad, tono, balance, mono y crossfeed solo para esta pista",
+                checked = playbackState.hasTrackAudioMemory,
+                onCheckedChange = onToggleTrackAudioMemory
+            )
             TuningSwitchRow(
                 title = "Saltar silencios",
                 subtitle = "Reduce pausas largas al inicio o final de una pista",
@@ -125,6 +166,13 @@ fun AudioTuningSheet(
             Spacer(modifier = Modifier.height(20.dp))
         }
     }
+}
+
+private fun formatLoopMs(ms: Long): String {
+    val totalSecs = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSecs / 60L
+    val secs = totalSecs % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
 }
 
 @Composable

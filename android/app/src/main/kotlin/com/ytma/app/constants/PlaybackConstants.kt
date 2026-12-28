@@ -15,6 +15,8 @@ object PlaybackConstants {
     const val OLED_SHIFT_INTERVAL_MS = 12_000L
     val OLED_TIMEOUT_OPTIONS_SECONDS = listOf(15, 30, 60, 120)
 
+    const val GITHUB_REPO_URL = "https://github.com/Angel-Gil/YTMA"
+    const val SUPPORT_BUYMEACOFFEE_URL = "https://buymeacoffee.com/angelgil05"
     const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/Angel-Gil/YTMA/releases/latest"
     const val GITHUB_RELEASES_LIST_URL = "https://api.github.com/repos/Angel-Gil/YTMA/releases?per_page=5"
     const val UPDATE_NOTIFICATION_CHANNEL_ID = "ytma_updates"

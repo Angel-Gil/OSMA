@@ -24,9 +24,11 @@ import com.ytma.app.data.repository.MusicRepository
 import com.ytma.app.domain.model.ConnectivityBannerState
 import com.ytma.app.domain.model.EntityReference
 import com.ytma.app.domain.model.PlaybackState
+import com.ytma.app.domain.model.QueueOrderHelper
 import com.ytma.app.domain.model.RepeatModeState
 import com.ytma.app.domain.model.StreamInfo
 import com.ytma.app.domain.model.Track
+import com.ytma.app.domain.model.TrackAudioMemory
 import com.ytma.app.widget.YtmaWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +65,7 @@ class QueuePlaybackManager(
 
     private val _state = MutableStateFlow(
         PlaybackState(
+            smartShuffleEnabled = sessionStore.isSmartShuffleEnabled(),
             autoplayEnabled = sessionStore.isAutoplayEnabled(),
             playbackSpeed = sessionStore.getPlaybackSpeed(),
             playbackPitch = sessionStore.getPlaybackPitch(),
@@ -90,6 +93,7 @@ class QueuePlaybackManager(
     private var mediaSourceFactory: AdaptiveMediaSourceFactory? = null
     private var lockManager: PlaybackLockManager? = null
     private var resolveJob: Job? = null
+    private var neighborWarmupJob: Job? = null
     private var radioJob: Job? = null
     private var pollJob: Job? = null
     private var prefetchJob: Job? = null
@@ -97,6 +101,7 @@ class QueuePlaybackManager(
     private var crossfadeJob: Job? = null
     private var microFadeJob: Job? = null
     private var autoplayJob: Job? = null
+    private var smartShuffleJob: Job? = null
     private var isCrossfading: Boolean = false
     private var prefetchedTrackId: String? = null
     private var prefetchedNextIndex: Int = -1
@@ -105,6 +110,8 @@ class QueuePlaybackManager(
     private var queuedGaplessIndex: Int = -1
     private var queuedGaplessStream: StreamInfo? = null
     private var activeRequestToken: Long = 0L
+    private var unshuffledQueue: List<Track> = emptyList()
+    private val playedIndexHistory = ArrayDeque<Int>()
     private var failoverAttempts = 0
     private var pendingAutoPlay = false
     private var pendingRestoredSeekMs: Long = 0L
@@ -161,12 +168,16 @@ class QueuePlaybackManager(
                         positionMs = 0L,
                         durationMs = transitionedStream?.durationMs?.takeIf { ms -> ms > 0L }
                             ?: ((it.queue.getOrNull(newIndex)?.durationSeconds ?: 0) * 1000L),
-                        activeStream = transitionedStream ?: it.activeStream
+                        activeStream = transitionedStream ?: it.activeStream,
+                        abLoopStartMs = null,
+                        abLoopEndMs = null
                     )
                 }
+                _state.value.currentTrack?.id?.let(::applyAudioMemoryForTrack)
                 player?.volume = 1f
                 persistCurrentSession()
                 YtmaWidgetProvider.updateWidgets(appContext, _state.value)
+                scheduleNeighborWarmup(newIndex)
             }
         }
 
@@ -236,10 +247,12 @@ class QueuePlaybackManager(
         cancelActiveCrossfade()
         pollJob?.cancel()
         resolveJob?.cancel()
+        neighborWarmupJob?.cancel()
         prefetchJob?.cancel()
         radioJob?.cancel()
         microFadeJob?.cancel()
         autoplayJob?.cancel()
+        smartShuffleJob?.cancel()
         player?.removeListener(playerListener)
         player = null
         auxPlayer = null
@@ -252,6 +265,8 @@ class QueuePlaybackManager(
     fun playTrackWithRadio(track: Track) {
         ensureServiceStarted()
         radioJob?.cancel()
+        unshuffledQueue = emptyList()
+        playedIndexHistory.clear()
         pendingRestoredSeekMs = 0L
         _state.update {
             it.copy(
@@ -276,12 +291,13 @@ class QueuePlaybackManager(
         if (tracks.isEmpty()) return
         ensureServiceStarted()
         radioJob?.cancel()
+        playedIndexHistory.clear()
         pendingRestoredSeekMs = 0L
         val ordered = if (shuffle) {
-            val anchor = tracks.getOrNull(startIndex)
-            val rest = tracks.filterIndexed { index, _ -> index != startIndex }.shuffled()
-            if (anchor != null) listOf(anchor) + rest else rest
+            unshuffledQueue = tracks
+            tracks.shuffled()
         } else {
+            unshuffledQueue = emptyList()
             tracks
         }
         val safeIndex = if (shuffle) 0 else startIndex.coerceIn(0, ordered.lastIndex)
@@ -313,12 +329,25 @@ class QueuePlaybackManager(
             playAtIndex(0, resumePositionMs = 0L, forceRefresh = false)
         } else {
             persistCurrentSession()
+            scheduleNeighborWarmup(_state.value.currentIndex)
         }
     }
 
     fun addToQueue(track: Track) {
         val wasEmpty = _state.value.queue.isEmpty()
         _state.update { current -> current.copy(queue = current.queue + track) }
+        if (wasEmpty) {
+            ensureServiceStarted()
+            playAtIndex(0, resumePositionMs = 0L, forceRefresh = false)
+        } else {
+            persistCurrentSession()
+        }
+    }
+
+    fun addTracksToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val wasEmpty = _state.value.queue.isEmpty()
+        _state.update { current -> current.copy(queue = current.queue + tracks) }
         if (wasEmpty) {
             ensureServiceStarted()
             playAtIndex(0, resumePositionMs = 0L, forceRefresh = false)
@@ -414,6 +443,7 @@ class QueuePlaybackManager(
     fun skipNext() {
         val snapshot = _state.value
         val nextIndex = computeNextIndex(snapshot) ?: return
+        recordPlayedIndex(snapshot.currentIndex, nextIndex)
         failoverAttempts = 0
         pendingRestoredSeekMs = 0L
         playAtIndex(nextIndex, resumePositionMs = 0L, forceRefresh = false)
@@ -427,17 +457,37 @@ class QueuePlaybackManager(
         }
         val snapshot = _state.value
         if (snapshot.queue.isEmpty()) return
-        val prevIndex = if (snapshot.currentIndex > 0) snapshot.currentIndex - 1 else snapshot.queue.lastIndex
+        val prevIndex = popPreviousIndex(snapshot)
         failoverAttempts = 0
         pendingRestoredSeekMs = 0L
         playAtIndex(prevIndex, resumePositionMs = 0L, forceRefresh = false)
     }
 
     fun playQueueIndex(index: Int) {
-        if (index !in _state.value.queue.indices) return
+        val snapshot = _state.value
+        if (index !in snapshot.queue.indices) return
+        recordPlayedIndex(snapshot.currentIndex, index)
         failoverAttempts = 0
         pendingRestoredSeekMs = 0L
         playAtIndex(index, resumePositionMs = 0L, forceRefresh = false)
+    }
+
+    private fun recordPlayedIndex(fromIndex: Int, toIndex: Int) {
+        if (fromIndex < 0 || fromIndex == toIndex) return
+        if (playedIndexHistory.size >= MAX_PLAYED_HISTORY) {
+            playedIndexHistory.removeFirst()
+        }
+        playedIndexHistory.addLast(fromIndex)
+    }
+
+    private fun popPreviousIndex(snapshot: PlaybackState): Int {
+        while (playedIndexHistory.isNotEmpty()) {
+            val candidate = playedIndexHistory.removeLast()
+            if (candidate in snapshot.queue.indices && candidate != snapshot.currentIndex) {
+                return candidate
+            }
+        }
+        return if (snapshot.currentIndex > 0) snapshot.currentIndex - 1 else snapshot.queue.lastIndex
     }
 
     fun removeFromQueue(index: Int) {
@@ -454,7 +504,24 @@ class QueuePlaybackManager(
 
     fun toggleShuffle() {
         clearQueuedGapless()
-        _state.update { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+        _state.update { current ->
+            if (!current.shuffleEnabled) {
+                unshuffledQueue = current.queue
+                val shuffledQueue = QueueOrderHelper.shuffleUpcoming(current.queue, current.currentIndex)
+                current.copy(queue = shuffledQueue, shuffleEnabled = true)
+            } else {
+                val restored = if (unshuffledQueue.isNotEmpty()) {
+                    QueueOrderHelper.restoreOriginalOrder(unshuffledQueue, current.currentTrack?.id)
+                } else {
+                    current.queue to current.currentIndex
+                }
+                unshuffledQueue = emptyList()
+                playedIndexHistory.clear()
+                current.copy(queue = restored.first, currentIndex = restored.second, shuffleEnabled = false)
+            }
+        }
+        persistCurrentSession()
+        scheduleNeighborWarmup(_state.value.currentIndex)
     }
 
     fun cycleRepeatMode() {
@@ -471,22 +538,138 @@ class QueuePlaybackManager(
 
     fun setPlaybackSpeed(speed: Float) {
         val safe = speed.coerceIn(0.5f, 2f)
-        sessionStore.setPlaybackSpeed(safe)
         _state.update { it.copy(playbackSpeed = safe) }
+        if (_state.value.hasTrackAudioMemory) {
+            saveCurrentTrackAudioMemory()
+        } else {
+            sessionStore.setPlaybackSpeed(safe)
+        }
         player?.let { applyAudioTuningToPlayer(it) }
     }
 
     fun setPlaybackPitch(pitch: Float) {
         val safe = pitch.coerceIn(0.5f, 2f)
-        sessionStore.setPlaybackPitch(safe)
         _state.update { it.copy(playbackPitch = safe) }
+        if (_state.value.hasTrackAudioMemory) {
+            saveCurrentTrackAudioMemory()
+        } else {
+            sessionStore.setPlaybackPitch(safe)
+        }
         player?.let { applyAudioTuningToPlayer(it) }
     }
 
     fun setSkipSilence(enabled: Boolean) {
-        sessionStore.setSkipSilenceEnabled(enabled)
         _state.update { it.copy(skipSilenceEnabled = enabled) }
+        if (_state.value.hasTrackAudioMemory) {
+            saveCurrentTrackAudioMemory()
+        } else {
+            sessionStore.setSkipSilenceEnabled(enabled)
+        }
         player?.skipSilenceEnabled = enabled
+    }
+
+    fun setSmartShuffleEnabled(enabled: Boolean) {
+        sessionStore.setSmartShuffleEnabled(enabled)
+        _state.update {
+            it.copy(
+                smartShuffleEnabled = enabled,
+                shuffleEnabled = if (enabled) true else it.shuffleEnabled
+            )
+        }
+        if (enabled) {
+            maybeInterleaveSmartShuffle(_state.value, force = true)
+        } else {
+            smartShuffleJob?.cancel()
+        }
+    }
+
+    fun setAbLoopStart() {
+        val currentMs = _positionMs.value.coerceAtLeast(0L)
+        _state.update { current ->
+            val validEnd = current.abLoopEndMs?.takeIf { it > currentMs + 500L }
+            current.copy(abLoopStartMs = currentMs, abLoopEndMs = validEnd)
+        }
+        if (_state.value.abLoopEndMs != null) clearQueuedGapless()
+    }
+
+    fun setAbLoopEnd() {
+        val currentMs = _positionMs.value.coerceAtLeast(0L)
+        _state.update { current ->
+            val start = current.abLoopStartMs ?: 0L
+            if (currentMs <= start + 500L) return@update current
+            current.copy(abLoopStartMs = start, abLoopEndMs = currentMs)
+        }
+        clearQueuedGapless()
+    }
+
+    fun clearAbLoop() {
+        _state.update { it.copy(abLoopStartMs = null, abLoopEndMs = null) }
+    }
+
+    fun setRememberAudioForCurrentTrack(remember: Boolean) {
+        val track = _state.value.currentTrack ?: return
+        if (remember) {
+            _state.update { it.copy(hasTrackAudioMemory = true) }
+            saveCurrentTrackAudioMemory()
+        } else {
+            sessionStore.removeTrackAudioMemory(track.id)
+            equalizerController.clearTrackAudioOverride()
+            val defaultSpeed = sessionStore.getPlaybackSpeed()
+            val defaultPitch = sessionStore.getPlaybackPitch()
+            val defaultSkip = sessionStore.isSkipSilenceEnabled()
+            _state.update {
+                it.copy(
+                    hasTrackAudioMemory = false,
+                    playbackSpeed = defaultSpeed,
+                    playbackPitch = defaultPitch,
+                    skipSilenceEnabled = defaultSkip
+                )
+            }
+            player?.let { applyAudioTuningToPlayer(it) }
+        }
+    }
+
+    private fun saveCurrentTrackAudioMemory() {
+        val snapshot = _state.value
+        val track = snapshot.currentTrack ?: return
+        val eqState = equalizerController.state.value
+        sessionStore.saveTrackAudioMemory(
+            track.id,
+            TrackAudioMemory(
+                speed = snapshot.playbackSpeed,
+                pitch = snapshot.playbackPitch,
+                skipSilence = snapshot.skipSilenceEnabled,
+                balance = eqState.balance,
+                monoEnabled = eqState.monoEnabled,
+                crossfeedPercent = eqState.crossfeedPercent
+            )
+        )
+    }
+
+    private fun applyAudioMemoryForTrack(trackId: String) {
+        val memory = sessionStore.getTrackAudioMemory(trackId)
+        if (memory != null) {
+            equalizerController.applyTrackAudioOverride(memory.balance, memory.monoEnabled, memory.crossfeedPercent)
+            _state.update {
+                it.copy(
+                    hasTrackAudioMemory = true,
+                    playbackSpeed = memory.speed,
+                    playbackPitch = memory.pitch,
+                    skipSilenceEnabled = memory.skipSilence
+                )
+            }
+        } else {
+            equalizerController.clearTrackAudioOverride()
+            _state.update {
+                it.copy(
+                    hasTrackAudioMemory = false,
+                    playbackSpeed = sessionStore.getPlaybackSpeed(),
+                    playbackPitch = sessionStore.getPlaybackPitch(),
+                    skipSilenceEnabled = sessionStore.isSkipSilenceEnabled()
+                )
+            }
+        }
+        player?.let { applyAudioTuningToPlayer(it) }
     }
 
     fun setCrossfadeSeconds(seconds: Int) {
@@ -576,6 +759,7 @@ class QueuePlaybackManager(
                             }
                         }
                         persistCurrentSession()
+                        scheduleNeighborWarmup(_state.value.currentIndex)
                     }
                 }
                 .onFailure { error ->
@@ -704,6 +888,7 @@ class QueuePlaybackManager(
         }
 
         val requestToken = ++activeRequestToken
+        val reusedPrefetch = if (!forceRefresh && prefetchedTrackId == track.id) prefetchedNextStream else null
         resolveJob?.cancel()
         prefetchJob?.cancel()
         cancelActiveCrossfade()
@@ -716,24 +901,32 @@ class QueuePlaybackManager(
         exo.volume = 1f
         exo.stop()
         exo.clearMediaItems()
+        val instantStream = if (!forceRefresh) (offlineStore.findLocalStream(track.id) ?: reusedPrefetch) else null
         _state.update {
             it.copy(
                 currentIndex = index,
                 isPlaying = false,
-                isBuffering = false,
-                isResolving = true,
-                activeStream = null,
+                isBuffering = instantStream != null,
+                isResolving = instantStream == null,
+                activeStream = instantStream,
                 positionMs = resumePositionMs,
-                durationMs = (track.durationSeconds ?: 0) * 1000L,
-                errorMessage = null
+                durationMs = instantStream?.durationMs?.takeIf { ms -> ms > 0L }
+                    ?: ((track.durationSeconds ?: 0) * 1000L),
+                errorMessage = null,
+                abLoopStartMs = null,
+                abLoopEndMs = null
             )
         }
         YtmaWidgetProvider.updateWidgets(appContext, _state.value)
 
+        if (instantStream != null) {
+            applyStreamToPlayer(exo, factory, track, instantStream, resumePositionMs)
+            return
+        }
+
         resolveJob = scope.launch {
             try {
-                val localStream = if (!forceRefresh) offlineStore.findLocalStream(track.id) else null
-                val streamInfo = localStream ?: repository.resolveTrackStream(
+                val streamInfo = repository.resolveTrackStream(
                     track = track,
                     quality = sessionStore.getPreferredQuality(),
                     forceRefresh = forceRefresh
@@ -751,6 +944,29 @@ class QueuePlaybackManager(
                         isBuffering = false,
                         errorMessage = error.message ?: "No se pudo reproducir la canción"
                     )
+                }
+            }
+        }
+    }
+
+    private fun scheduleNeighborWarmup(centerIndex: Int) {
+        neighborWarmupJob?.cancel()
+        if (!networkMonitor.isOnline.value || centerIndex < 0) return
+        val quality = sessionStore.getPreferredQuality()
+        neighborWarmupJob = scope.launch {
+            // Breve espera para cancelar rafagas al pasar canciones rapidamente.
+            delay(250L)
+            val queue = _state.value.queue
+            val neighborIndices = listOf(centerIndex + 1, centerIndex + 2, centerIndex - 1)
+                .filter { it in queue.indices && it != centerIndex }
+                .distinct()
+            val targets = neighborIndices
+                .map { queue[it] }
+                .distinctBy { it.id }
+                .filter { !DeviceAudioScanner.isDeviceTrack(it.id) && offlineStore.findLocalStream(it.id) == null }
+            targets.forEach { neighbor ->
+                launch(Dispatchers.IO) {
+                    runCatching { repository.resolveTrackStream(neighbor, quality, forceRefresh = false) }
                 }
             }
         }
@@ -784,6 +1000,7 @@ class QueuePlaybackManager(
     ) {
         val mediaItem = buildMediaItem(track, streamInfo)
         val mediaSource = factory.create(mediaItem, streamInfo)
+        applyAudioMemoryForTrack(track.id)
         equalizerController.applyTrackLoudness(streamInfo.loudnessDb)
         applyAudioTuningToPlayer(exo)
         exo.volume = 1f
@@ -801,6 +1018,7 @@ class QueuePlaybackManager(
         }
         persistCurrentSession()
         YtmaWidgetProvider.updateWidgets(appContext, _state.value)
+        scheduleNeighborWarmup(_state.value.currentIndex)
     }
 
     private fun handleTrackEnded() {
@@ -869,18 +1087,15 @@ class QueuePlaybackManager(
             error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
     }
 
-    private fun computeNextIndex(snapshot: PlaybackState): Int? {
-        if (snapshot.queue.isEmpty()) return null
-        if (snapshot.shuffleEnabled && snapshot.queue.size > 1) {
-            val candidates = snapshot.queue.indices.filter { it != snapshot.currentIndex }
-            return candidates.randomOrNull()
-        }
-        val next = snapshot.currentIndex + 1
-        return when {
-            next in snapshot.queue.indices -> next
-            snapshot.repeatMode == RepeatModeState.ALL -> 0
-            else -> null
-        }
+    private fun computeNextIndex(snapshot: PlaybackState): Int? =
+        QueueOrderHelper.computeSequentialNextIndex(
+            queueSize = snapshot.queue.size,
+            currentIndex = snapshot.currentIndex,
+            repeatMode = snapshot.repeatMode
+        )
+
+    companion object {
+        private const val MAX_PLAYED_HISTORY = 100
     }
 
     private fun startPositionPolling() {
@@ -901,9 +1116,16 @@ class QueuePlaybackManager(
                     if (duration != snapshot.durationMs && duration > 0L) {
                         _state.update { it.copy(durationMs = duration) }
                     }
-                    maybePrefetchNext(exo, snapshot, position, duration)
-                    maybeStartOverlappingCrossfade(exo, snapshot, position, duration)
-                    maybeExtendQueueWithAutoplay(snapshot)
+                    val loopStart = snapshot.abLoopStartMs
+                    val loopEnd = snapshot.abLoopEndMs
+                    if (loopStart != null && loopEnd != null && loopEnd > loopStart + 500L && position >= loopEnd) {
+                        seekTo(loopStart)
+                    } else {
+                        maybePrefetchNext(exo, snapshot, position, duration)
+                        maybeStartOverlappingCrossfade(exo, snapshot, position, duration)
+                        maybeInterleaveSmartShuffle(snapshot, force = false)
+                        maybeExtendQueueWithAutoplay(snapshot)
+                    }
                     if (snapshot.isPlaying && System.currentTimeMillis() - lastSavedAtMs >= 15_000L) {
                         persistCurrentSession()
                     }
@@ -911,6 +1133,34 @@ class QueuePlaybackManager(
                 val intervalMs = if (_state.value.crossfadeSeconds > 0) 150L else 250L
                 delay(intervalMs)
             }
+        }
+    }
+
+    private fun maybeInterleaveSmartShuffle(snapshot: PlaybackState, force: Boolean) {
+        if (!snapshot.smartShuffleEnabled || !networkMonitor.isOnline.value) return
+        if (smartShuffleJob?.isActive == true) return
+        val seedTrack = snapshot.currentTrack ?: return
+        if (DeviceAudioScanner.isDeviceTrack(seedTrack.id)) return
+        val remaining = snapshot.queue.lastIndex - snapshot.currentIndex
+        if (!force && remaining >= 5) return
+
+        smartShuffleJob = scope.launch {
+            runCatching { repository.getRadioQueue(seedTrack.id) }
+                .onSuccess { related ->
+                    _state.update { current ->
+                        val existingIds = current.queue.map { it.id }.toSet()
+                        val picks = related.filter { it.id !in existingIds }.take(5)
+                        if (picks.isEmpty()) return@update current
+                        val mutable = current.queue.toMutableList()
+                        var insertPos = (current.currentIndex + 2).coerceAtMost(mutable.size)
+                        picks.forEach { suggested ->
+                            mutable.add(insertPos.coerceAtMost(mutable.size), suggested)
+                            insertPos = (insertPos + 2).coerceAtMost(mutable.size)
+                        }
+                        current.copy(queue = mutable)
+                    }
+                    persistCurrentSession()
+                }
         }
     }
 
@@ -1049,6 +1299,7 @@ class QueuePlaybackManager(
                 player = newActive
                 auxPlayer = oldActive
                 onActivePlayerChanged?.invoke(newActive, oldActive)
+                applyAudioMemoryForTrack(nextTrack.id)
                 equalizerController.applyTrackLoudness(nextStream.loudnessDb)
 
                 val finalPosMs = newActive.currentPosition.coerceAtLeast(0L)
@@ -1071,7 +1322,9 @@ class QueuePlaybackManager(
                         activeStream = nextStream,
                         isPlaying = true,
                         isBuffering = false,
-                        isResolving = false
+                        isResolving = false,
+                        abLoopStartMs = null,
+                        abLoopEndMs = null
                     )
                 }
                 persistCurrentSession()

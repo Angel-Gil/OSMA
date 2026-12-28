@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ytma.app.data.auth.SecureSessionStore
+import com.ytma.app.data.links.UniversalLinkResolver
 import com.ytma.app.data.repository.MusicRepository
 import com.ytma.app.domain.model.CollectionSummary
+import com.ytma.app.domain.model.DeepLinkParser
 import com.ytma.app.domain.model.SearchFilter
 import com.ytma.app.domain.model.Track
+import com.ytma.app.domain.model.UniversalLinkParser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,11 +89,15 @@ class SearchViewModel(
         _uiState.value = SearchUiState(recentSearches = sessionStore.getRecentSearches())
     }
 
+    fun searchExternalQuery(resolvedQuery: String) {
+        _uiState.update { it.copy(query = resolvedQuery, selectedFilter = SearchFilter.SONGS, suggestions = emptyList()) }
+        submitSearch()
+    }
+
     fun submitSearch() {
         val cleanQuery = _uiState.value.query.trim()
         if (cleanQuery.isEmpty()) return
         suggestionJob?.cancel()
-        sessionStore.addRecentSearch(cleanQuery)
         val filter = _uiState.value.selectedFilter
 
         viewModelScope.launch {
@@ -99,12 +106,32 @@ class SearchViewModel(
                     isLoading = true,
                     hasSearched = true,
                     suggestions = emptyList(),
-                    recentSearches = sessionStore.getRecentSearches(),
                     errorMessage = null
                 )
             }
             try {
-                val results = repository.searchFiltered(cleanQuery, filter)
+                val external = UniversalLinkParser.parseExternal(cleanQuery)
+                val effectiveQuery = if (external != null) {
+                    UniversalLinkResolver.resolveTrackQuery(external)
+                        ?: throw IllegalStateException("No se pudo leer ese enlace musical")
+                } else {
+                    val yt = DeepLinkParser.parse(cleanQuery)
+                    if (yt != null) {
+                        yt.titleHint ?: cleanQuery
+                    } else {
+                        cleanQuery
+                    }
+                }
+                val effectiveFilter = if (external != null) SearchFilter.SONGS else filter
+                sessionStore.addRecentSearch(effectiveQuery)
+                _uiState.update {
+                    it.copy(
+                        query = effectiveQuery,
+                        selectedFilter = effectiveFilter,
+                        recentSearches = sessionStore.getRecentSearches()
+                    )
+                }
+                val results = repository.searchFiltered(effectiveQuery, effectiveFilter)
                 _uiState.update {
                     it.copy(
                         tracks = results.tracks,

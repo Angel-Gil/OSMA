@@ -1,6 +1,8 @@
 package com.ytma.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,23 +20,33 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ytma.app.domain.model.ActiveDownloadProgress
@@ -46,7 +58,10 @@ import com.ytma.app.ui.components.CollectionCard
 import com.ytma.app.ui.components.ErrorSection
 import com.ytma.app.ui.components.LoadingSection
 import com.ytma.app.ui.components.TrackRow
+import com.ytma.app.ui.components.YtmaCircleIconButton
+import com.ytma.app.ui.components.ytmaGlassSurface
 import com.ytma.app.ui.state.ArtistUiState
+import com.ytma.app.ui.theme.contrastOnColor
 import com.ytma.app.ui.theme.rememberYtmaWindowMetrics
 
 @Composable
@@ -69,6 +84,10 @@ fun ArtistScreen(
     modifier: Modifier = Modifier
 ) {
     val metrics = rememberYtmaWindowMetrics()
+    val bgColor = MaterialTheme.colorScheme.background
+    val heroHeight = if (metrics.isLandscape) 240.dp else 360.dp
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Box(modifier = modifier.fillMaxSize()) {
         when {
             uiState.isLoading -> LoadingSection()
@@ -76,70 +95,171 @@ fun ArtistScreen(
                 ErrorSection(message = uiState.errorMessage, onRetry = onRetry)
             uiState.detail != null -> {
                 val detail = uiState.detail
+                val latestRelease = detail.singles.firstOrNull() ?: detail.albums.firstOrNull()
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 120.dp)
+                    contentPadding = PaddingValues(bottom = 168.dp)
                 ) {
-                    item(key = "artist_header") {
-                        Row(
+                    item(key = "artist_hero") {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .height(heroHeight)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Regresar")
-                            }
                             ArtworkImage(
                                 candidates = ArtworkCandidates(detail.highResArtworkUrl, detail.thumbnails.lastOrNull()?.url),
                                 contentDescription = detail.name,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(if (metrics.isLandscape) 80.dp else 96.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                modifier = Modifier.fillMaxSize()
                             )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0f to Color.Black.copy(alpha = 0.28f),
+                                            0.42f to Color.Transparent,
+                                            0.76f to bgColor.copy(alpha = 0.72f),
+                                            1f to bgColor
+                                        )
+                                    )
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.TopCenter)
+                                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                YtmaCircleIconButton(
+                                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Regresar",
+                                    onClick = onBack,
+                                    size = 42.dp
+                                )
+                                Box {
+                                    YtmaCircleIconButton(
+                                        icon = Icons.Filled.MoreVert,
+                                        contentDescription = "Más opciones",
+                                        onClick = { menuExpanded = true },
+                                        size = 42.dp
+                                    )
+                                    DropdownMenu(
+                                        expanded = menuExpanded,
+                                        onDismissRequest = { menuExpanded = false }
+                                    ) {
+                                        if (detail.topSongs.isNotEmpty()) {
+                                            DropdownMenuItem(
+                                                text = { Text("Reproducir todo") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onPlayTracks(detail.topSongs, 0)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Reproducción aleatoria") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onPlayTracks(detail.topSongs.shuffled(), 0)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Iniciar radio") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onStartRadio(detail.topSongs.first())
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
+                            ) {
                                 Text(
                                     text = detail.name,
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (detail.subtitle.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = detail.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
+
                         if (detail.topSongs.isNotEmpty()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = metrics.horizontalPadding, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(horizontal = metrics.horizontalPadding, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Button(
-                                    onClick = { onPlayTracks(detail.topSongs, 0) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                                OutlinedButton(
+                                    onClick = { onStartRadio(detail.topSongs.first()) },
+                                    shape = RoundedCornerShape(24.dp)
                                 ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Reproducir", color = Color.Black)
-                                }
-                                OutlinedButton(onClick = { onStartRadio(detail.topSongs.first()) }) {
-                                    Icon(Icons.Filled.Radio, contentDescription = null)
+                                    Icon(Icons.Filled.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Radio")
                                 }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    YtmaCircleIconButton(
+                                        icon = Icons.Filled.Shuffle,
+                                        contentDescription = "Aleatorio",
+                                        onClick = { onPlayTracks(detail.topSongs.shuffled(), 0) },
+                                        size = 44.dp
+                                    )
+                                    FilledIconButton(
+                                        onClick = { onPlayTracks(detail.topSongs, 0) },
+                                        shape = CircleShape,
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = accentColor,
+                                            contentColor = contrastOnColor(accentColor)
+                                        ),
+                                        modifier = Modifier.size(54.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = "Reproducir",
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (latestRelease != null) {
+                            LatestReleaseCard(
+                                release = latestRelease,
+                                accentColor = accentColor,
+                                onClick = { onOpenCollection(latestRelease) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = metrics.horizontalPadding, vertical = 8.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
 
                     if (detail.topSongs.isNotEmpty()) {
@@ -147,7 +267,8 @@ fun ArtistScreen(
                             Text(
                                 text = "Canciones populares",
                                 style = MaterialTheme.typography.titleLarge,
-                                modifier = Modifier.padding(horizontal = metrics.horizontalPadding, vertical = 8.dp)
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = metrics.horizontalPadding, vertical = 10.dp)
                             )
                         }
                         itemsIndexed(detail.topSongs, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
@@ -198,6 +319,73 @@ fun ArtistScreen(
 }
 
 @Composable
+private fun LatestReleaseCard(
+    release: CollectionSummary,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = RoundedCornerShape(22.dp)
+    Row(
+        modifier = modifier
+            .ytmaGlassSurface(shape = cardShape)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtworkImage(
+            candidates = release.artworkFor(360),
+            contentDescription = release.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(68.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = "Último lanzamiento",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = release.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (release.subtitle.isNotBlank()) {
+                Text(
+                    text = release.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(accentColor)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = "Abrir lanzamiento",
+                tint = contrastOnColor(accentColor),
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun CollectionStrip(
     title: String,
     items: List<CollectionSummary>,
@@ -208,6 +396,7 @@ private fun CollectionStrip(
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp)
         )
         LazyRow(

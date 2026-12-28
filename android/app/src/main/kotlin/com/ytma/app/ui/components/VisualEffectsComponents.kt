@@ -37,11 +37,14 @@ fun AuroraBackdrop(
     style: PlayerBackdropStyle,
     isPlaying: Boolean,
     bassEnergy: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLightMode: Boolean = false,
+    isAmoledMode: Boolean = false,
+    baseBackgroundColor: Color = YtmaBackground
 ) {
-    if (style == PlayerBackdropStyle.PURE_AMOLED) {
+    if (style == PlayerBackdropStyle.PURE_AMOLED || (isAmoledMode && style == PlayerBackdropStyle.STATIC_GRADIENT)) {
         Canvas(modifier = modifier.fillMaxSize()) {
-            drawRect(Color.Black)
+            drawRect(if (isLightMode) baseBackgroundColor else Color.Black)
         }
         return
     }
@@ -49,12 +52,20 @@ fun AuroraBackdrop(
         Canvas(modifier = modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.40f),
-                        palette.secondaryAccent.copy(alpha = 0.18f),
-                        palette.deepAmbient,
-                        YtmaBackground
-                    )
+                    colors = if (isLightMode) {
+                        listOf(
+                            palette.accent.copy(alpha = 0.20f),
+                            palette.secondaryAccent.copy(alpha = 0.10f),
+                            baseBackgroundColor
+                        )
+                    } else {
+                        listOf(
+                            palette.accent.copy(alpha = 0.38f),
+                            palette.secondaryAccent.copy(alpha = 0.16f),
+                            palette.deepAmbient,
+                            baseBackgroundColor
+                        )
+                    }
                 )
             )
         }
@@ -71,10 +82,30 @@ fun AuroraBackdrop(
         ),
         label = "aurora_phase"
     )
-    val pulse = if (isPlaying) bassEnergy * 0.14f else 0f
+    val pulse = if (isPlaying) bassEnergy * (if (isLightMode) 0.08f else 0.14f) else 0f
+    val canvasBase = when {
+        isLightMode -> baseBackgroundColor
+        isAmoledMode -> Color.Black
+        else -> palette.deepAmbient.copy(alpha = 0.96f)
+    }
+    val orb1Alpha = when {
+        isLightMode -> 0.22f
+        isAmoledMode -> 0.28f
+        else -> 0.46f
+    }
+    val orb2Alpha = when {
+        isLightMode -> 0.15f
+        isAmoledMode -> 0.20f
+        else -> 0.34f
+    }
+    val orb3Alpha = when {
+        isLightMode -> 0.10f
+        isAmoledMode -> 0.10f
+        else -> 0.22f
+    }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        drawRect(palette.deepAmbient.copy(alpha = 0.96f))
+        drawRect(canvasBase)
         val w = size.width
         val h = size.height
         val baseR = maxOf(w, h) * (0.58f + pulse)
@@ -82,7 +113,7 @@ fun AuroraBackdrop(
         val orb1 = Offset(w * (0.28f + 0.16f * sin(phase)), h * (0.22f + 0.10f * cos(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(palette.accent.copy(alpha = 0.46f + pulse), Color.Transparent),
+                colors = listOf(palette.accent.copy(alpha = orb1Alpha + pulse), Color.Transparent),
                 center = orb1,
                 radius = baseR
             ),
@@ -93,7 +124,7 @@ fun AuroraBackdrop(
         val orb2 = Offset(w * (0.76f + 0.14f * cos(phase * 1.2f)), h * (0.48f + 0.14f * sin(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(palette.secondaryAccent.copy(alpha = 0.34f + pulse * 0.6f), Color.Transparent),
+                colors = listOf(palette.secondaryAccent.copy(alpha = orb2Alpha + pulse * 0.6f), Color.Transparent),
                 center = orb2,
                 radius = baseR * 0.92f
             ),
@@ -104,7 +135,7 @@ fun AuroraBackdrop(
         val orb3 = Offset(w * (0.42f + 0.18f * sin(phase * 0.7f)), h * (0.85f + 0.06f * cos(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(palette.accent.copy(alpha = 0.22f), Color.Transparent),
+                colors = listOf(palette.accent.copy(alpha = orb3Alpha), Color.Transparent),
                 center = orb3,
                 radius = baseR * 0.75f
             ),
@@ -113,7 +144,11 @@ fun AuroraBackdrop(
         )
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.48f))
+                colors = if (isLightMode) {
+                    listOf(Color.Transparent, Color.White.copy(alpha = 0.28f))
+                } else {
+                    listOf(Color.Transparent, Color.Black.copy(alpha = if (isAmoledMode) 0.72f else 0.48f))
+                }
             )
         )
     }

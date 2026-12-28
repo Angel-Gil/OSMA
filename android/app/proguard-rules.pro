@@ -11,3 +11,10 @@
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
 -dontwarn java.beans.**
+
+# Elimina llamadas Log.v/d/i y sus strings en compilaciones release.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

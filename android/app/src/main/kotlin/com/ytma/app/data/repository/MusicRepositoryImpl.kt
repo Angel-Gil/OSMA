@@ -19,6 +19,11 @@ import com.ytma.app.domain.model.StreamInfo
 import com.ytma.app.domain.model.StreamSourceType
 import com.ytma.app.domain.model.TaggedDownloadMetadata
 import com.ytma.app.domain.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import java.util.concurrent.ConcurrentHashMap
 
 class MusicRepositoryImpl(
@@ -30,7 +35,10 @@ class MusicRepositoryImpl(
         val cachedAtMs: Long
     )
 
+    // Alcance propio para que la cancelacion de una llamada rapida no aborte resoluciones compartidas.
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
+    private val inFlightStreams = ConcurrentHashMap<String, Deferred<StreamInfo>>()
 
     override suspend fun getHomeFeed(chipParams: String?): HomeFeed =
         remoteDataSource.getHomeFeed(chipParams)
@@ -53,18 +61,10 @@ class MusicRepositoryImpl(
     override suspend fun getRadioQueue(videoId: String): List<Track> =
         remoteDataSource.getRadioQueue(videoId)
 
-    override suspend fun resolveStream(videoId: String, forceRefresh: Boolean): StreamInfo {
-        if (!forceRefresh) {
-            val cached = streamCache[videoId]
-            val ageMs = System.currentTimeMillis() - (cached?.cachedAtMs ?: 0L)
-            if (cached != null && ageMs < PlaybackConstants.STREAM_CACHE_TTL_MS) {
-                return cached.streamInfo
-            }
+    override suspend fun resolveStream(videoId: String, forceRefresh: Boolean): StreamInfo =
+        resolveCoalesced(cacheKey = videoId, forceRefresh = forceRefresh) {
+            remoteDataSource.resolveStream(videoId)
         }
-        val resolved = remoteDataSource.resolveStream(videoId)
-        streamCache[videoId] = CachedStream(resolved, System.currentTimeMillis())
-        return resolved
-    }
 
     override suspend fun resolveTrackStream(
         track: Track,
@@ -72,20 +72,57 @@ class MusicRepositoryImpl(
         forceRefresh: Boolean
     ): StreamInfo {
         val cacheKey = "${track.id}_${quality.storageKey}"
+        return resolveCoalesced(cacheKey = cacheKey, forceRefresh = forceRefresh) {
+            remoteDataSource.resolveStreamForTrack(track, quality)
+        }
+    }
+
+    private suspend fun resolveCoalesced(
+        cacheKey: String,
+        forceRefresh: Boolean,
+        fetcher: suspend () -> StreamInfo
+    ): StreamInfo {
         if (!forceRefresh) {
             val cached = streamCache[cacheKey]
             val ageMs = System.currentTimeMillis() - (cached?.cachedAtMs ?: 0L)
             if (cached != null && ageMs < PlaybackConstants.STREAM_CACHE_TTL_MS) {
                 return cached.streamInfo
             }
+            inFlightStreams[cacheKey]?.let { existing ->
+                if (existing.isActive) return existing.await()
+            }
         }
-        val resolved = remoteDataSource.resolveStreamForTrack(track, quality)
-        streamCache[cacheKey] = CachedStream(resolved, System.currentTimeMillis())
-        return resolved
+        val created = repoScope.async {
+            val resolved = fetcher()
+            streamCache[cacheKey] = CachedStream(resolved, System.currentTimeMillis())
+            resolved
+        }
+        val winner = if (forceRefresh) {
+            inFlightStreams.put(cacheKey, created)?.cancel()
+            created
+        } else {
+            val prior = inFlightStreams.putIfAbsent(cacheKey, created)
+            if (prior != null && prior.isActive) {
+                created.cancel()
+                prior
+            } else {
+                if (prior != null) inFlightStreams[cacheKey] = created
+                created
+            }
+        }
+        winner.invokeOnCompletion {
+            inFlightStreams.remove(cacheKey, winner)
+        }
+        return winner.await()
     }
 
     override fun reportStreamRefused(videoId: String, sourceType: StreamSourceType) {
         streamCache.entries.removeIf { (key, _) -> key == videoId || key.startsWith("${videoId}_") }
+        inFlightStreams.entries.removeIf { (key, job) ->
+            val match = key == videoId || key.startsWith("${videoId}_")
+            if (match) job.cancel()
+            match
+        }
         if (sourceType == StreamSourceType.VISION_OS_PROGRESSIVE) {
             // Al confirmarse el corte de 1 MiB, invalidar otros progresivos cacheados.
             streamCache.entries.removeIf { (_, entry) ->
@@ -97,11 +134,15 @@ class MusicRepositoryImpl(
 
     override fun resetNetworkState() {
         streamCache.clear()
+        inFlightStreams.values.forEach { it.cancel() }
+        inFlightStreams.clear()
         remoteDataSource.resetNetworkState()
     }
 
     override fun setCookieSession(cookie: String?): Boolean {
         streamCache.clear()
+        inFlightStreams.values.forEach { it.cancel() }
+        inFlightStreams.clear()
         return remoteDataSource.setCookieSession(cookie)
     }
 

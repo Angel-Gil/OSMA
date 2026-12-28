@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Documentación — YTMA</title>
+  <meta name="description" content="Documentación completa y organizada de YTMA: instalación, reproducción sin cortes, descargas MP3/M4A, letras 120 Hz, arquitectura Rust, mapa de estado y despliegue en Firebase Hosting." />
+  <meta name="theme-color" content="#0A0A0E" />
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles/tokens.css" />
+  <link rel="stylesheet" href="styles/base.css" />
+  <link rel="stylesheet" href="styles/docs.css" />
+</head>
+<body>
+  <a class="skip-link" href="#docs-article">Saltar a la documentación</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="YTMA Inicio">
+        <img class="brand-mark" src="assets/favicon.svg" alt="Logo YTMA" width="34" height="34" />
+        <span>YTMA</span>
+        <span class="brand-version" data-release-version>v0.2.0</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Navegación principal">
+        <a class="nav-link" href="index.html">Inicio</a>
+        <a class="nav-link" href="index.html#caracteristicas">Características</a>
+        <a class="nav-link is-active" href="docs.html">Documentación</a>
+        <a class="nav-link" href="docs.html#changelog">Changelog</a>
+      </nav>
+
+      <div class="header-actions">
+        <button class="amoled-toggle" type="button" data-amoled-toggle aria-pressed="false" title="Alternar tema negro puro AMOLED">
+          <span class="amoled-dot" aria-hidden="true"></span>
+          <span class="amoled-label">Oscuro</span>
+        </button>
+        <a class="btn btn-primary btn-sm" data-release-apk href="https://github.com/Angel-Gil/YTMA/releases/latest" target="_blank" rel="noopener noreferrer">
+          Descargar APK
+        </a>
+        <button class="mobile-menu-btn" type="button" data-mobile-menu-btn aria-expanded="false" aria-controls="mobile-drawer" aria-label="Abrir menú">
+          ☰
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-drawer" class="mobile-drawer" data-mobile-drawer aria-label="Menú móvil">
+    <a class="nav-link" href="index.html">Inicio</a>
+    <a class="nav-link" href="index.html#caracteristicas">Características</a>
+    <a class="nav-link is-active" href="docs.html">Documentación</a>
+    <a class="nav-link" href="docs.html#changelog">Changelog</a>
+    <a class="btn btn-primary" data-release-apk href="https://github.com/Angel-Gil/YTMA/releases/latest" target="_blank" rel="noopener noreferrer">
+      Descargar APK
+    </a>
+  </nav>
+
+  <div class="docs-mobile-bar">
+    <button id="docs-mobile-toggle" class="btn btn-secondary btn-sm" type="button" aria-expanded="false" aria-controls="docs-sidebar">
+      ☰ Índice
+    </button>
+    <span id="docs-mobile-current" style="font-size: 0.86rem; font-weight: 600; color: var(--text-secondary);">Documentación</span>
+  </div>
+
+  <div id="docs-sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+  <div class="docs-layout">
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Navegación de documentación">
+      <div class="docs-search-wrap">
+        <span class="docs-search-icon" aria-hidden="true">⌕</span>
+        <input
+          id="docs-search-input"
+          class="docs-search-input"
+          type="search"
+          placeholder="Buscar en la documentación..."
+          aria-label="Buscar en la documentación"
+          autocomplete="off"
+        />
+        <span class="docs-search-kbd" aria-hidden="true">Ctrl K</span>
+      </div>
+
+      <div id="docs-search-results" class="docs-search-results" role="region" aria-label="Resultados de búsqueda"></div>
+
+      <nav id="docs-nav" aria-label="Secciones de la documentación"></nav>
+    </aside>
+
+    <main>
+      <article id="docs-article" class="docs-article" aria-live="polite">
+        <noscript>
+          <h1>Documentación de YTMA</h1>
+          <p>Activa JavaScript en tu navegador para explorar la documentación interactiva con búsqueda y tabla filtrable.</p>
+        </noscript>
+      </article>
+    </main>
+
+    <aside class="docs-toc" aria-label="En esta sección">
+      <p class="docs-toc-title">En esta sección</p>
+      <ul id="docs-toc-list" class="docs-toc-list"></ul>
+
+      <div class="docs-toc-meta">
+        <p style="margin: 0 0 8px;">¿Necesitas el código fuente o reportar un detalle?</p>
+        <a href="https://github.com/Angel-Gil/YTMA" target="_blank" rel="noopener noreferrer">Abrir GitHub →</a>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="site-footer" style="margin-top: 0;">
+    <div class="container">
+      <div class="footer-bottom" style="border-top: none; padding-top: 0;">
+        <span>YTMA · Documentación oficial (<span data-release-version>v0.2.0</span>)</span>
+        <span>
+          <a href="index.html">Inicio</a> ·
+          <a href="https://github.com/Angel-Gil/YTMA/releases" target="_blank" rel="noopener noreferrer">Releases</a> ·
+          <a href="https://github.com/Angel-Gil/YTMA" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </span>
+      </div>
+    </div>
+  </footer>
+
+  <script defer src="js/constants.js"></script>
+  <script defer src="js/common.js"></script>
+  <script defer src="js/docs-data.js"></script>
+  <script defer src="js/docs.js"></script>
+</body>
+</html>

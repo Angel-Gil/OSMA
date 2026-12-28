@@ -1,11 +1,8 @@
-//! Resolucion y cache en disco de letras respetando estrictamente los proveedores habilitados:
-//! 1. Better Lyrics (silaba)  2. Unison (silaba)  3. BiniLyrics (silaba)
-//! 4. Unison (palabra)  5. QQ Music / Portato (palabra)
-//! 6. Better Lyrics (verso)  7. Unison (verso)  8. BiniLyrics (verso)
-//! 9. LRCLib (verso)  10. KuGou / Legato (verso)
-//! 11. Sincronizada a partir de la original (verso/palabra/silaba)
-//! 12. Unison (plano)  13. LRCLib (plano)  14. YouTube Music (plano).
-//! NetEase Cloud Music esta explicitamente desactivado en todas las modalidades.
+//! Resolucion y cache en disco de letras en el orden exacto solicitado:
+//! 1. QQ Music (silaba/palabra/verso)  2. Better Lyrics (silaba/palabra/verso)
+//! 3. BiniLyrics (silaba/palabra/verso)  4. LRCLib (sincronizado)
+//! 5. Original sincronizada (Remix/Live/Acoustic)  6. LRCLib (plano)  7. YouTube Music (plano).
+//! Unison, KuGou y NetEase Cloud Music permanecen desactivados.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -23,15 +20,16 @@ use crate::parsers::common::as_slice;
 use crate::web_remix::{WebRemixClient, current_unix_secs};
 
 const BETTER_LYRICS_API: &str = "https://lyrics-api.boidu.dev/getLyrics";
-const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
 const BINILYRICS_API: &str = "https://lyrics-api.binimum.org/";
 const LRCLIB_SEARCH_API: &str = "https://lrclib.net/api/search";
-const KUGOU_SEARCH_API: &str = "https://lyrics.kugou.com/search";
-const KUGOU_DOWNLOAD_API: &str = "https://lyrics.kugou.com/download";
-const LYRICS_USER_AGENT: &str = "YTMA/0.1.0 (https://github.com/Angel-Gil/YTMA)";
+const QQ_SEARCH_API: &str = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp";
+const QQ_LYRIC_API: &str = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg";
+const QQ_REFERER: &str = "https://y.qq.com/portal/player.html";
+const QQ_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+const LYRICS_USER_AGENT: &str = "YTMA/0.2.0 (https://github.com/Angel-Gil/YTMA)";
 const LYRICS_CACHE_DIR: &str = "lyrics_cache";
 const LYRICS_CACHE_TTL_SECS: u64 = 7 * 24 * 3600;
-const LYRICS_CACHE_VERSION: u8 = 2;
+const LYRICS_CACHE_VERSION: u8 = 3;
 const REQUEST_TIMEOUT_SECS: u64 = 7;
 
 #[derive(Serialize, Deserialize)]
@@ -60,7 +58,7 @@ impl LyricsProviderId {
             Self::BetterLyrics => "Better Lyrics",
             Self::Unison => "Unison",
             Self::BiniLyrics => "BiniLyrics",
-            Self::QqMusicPortato => "QQ Music (Portato)",
+            Self::QqMusicPortato => "QQ Music",
             Self::LrcLib => "LRCLib",
             Self::KuGouLegato => "KuGou (Legato)",
             Self::OriginalSynced => "Original (Sincronizada)",
@@ -69,26 +67,26 @@ impl LyricsProviderId {
     }
 }
 
-/// Calcula el rango de prioridad exacto segun la configuracion activa del usuario.
+/// Calcula el rango de prioridad exacto:
+/// QQ Music -> Better Lyrics -> BiniLyrics -> LRCLib (sincronizado) -> Original -> LRCLib (plano) -> YouTube Music.
 /// Devuelve `None` si la combinacion proveedor/sincronizacion esta desactivada.
 pub fn provider_priority_rank(provider: LyricsProviderId, mode: LyricsSyncMode) -> Option<u8> {
     match (provider, mode) {
-        (LyricsProviderId::BetterLyrics, LyricsSyncMode::Syllable) => Some(1),
-        (LyricsProviderId::Unison, LyricsSyncMode::Syllable) => Some(2),
-        (LyricsProviderId::BiniLyrics, LyricsSyncMode::Syllable) => Some(3),
-        (LyricsProviderId::Unison, LyricsSyncMode::Word) => Some(4),
-        (LyricsProviderId::QqMusicPortato, LyricsSyncMode::Word) => Some(5),
+        (LyricsProviderId::QqMusicPortato, LyricsSyncMode::Syllable) => Some(1),
+        (LyricsProviderId::QqMusicPortato, LyricsSyncMode::Word) => Some(2),
+        (LyricsProviderId::QqMusicPortato, LyricsSyncMode::Line) => Some(3),
+        (LyricsProviderId::BetterLyrics, LyricsSyncMode::Syllable) => Some(4),
+        (LyricsProviderId::BetterLyrics, LyricsSyncMode::Word) => Some(5),
         (LyricsProviderId::BetterLyrics, LyricsSyncMode::Line) => Some(6),
-        (LyricsProviderId::Unison, LyricsSyncMode::Line) => Some(7),
-        (LyricsProviderId::BiniLyrics, LyricsSyncMode::Line) => Some(8),
-        (LyricsProviderId::LrcLib, LyricsSyncMode::Line) => Some(9),
-        (LyricsProviderId::KuGouLegato, LyricsSyncMode::Line) => Some(10),
+        (LyricsProviderId::BiniLyrics, LyricsSyncMode::Syllable) => Some(7),
+        (LyricsProviderId::BiniLyrics, LyricsSyncMode::Word) => Some(8),
+        (LyricsProviderId::BiniLyrics, LyricsSyncMode::Line) => Some(9),
+        (LyricsProviderId::LrcLib, LyricsSyncMode::Line) => Some(10),
         (LyricsProviderId::OriginalSynced, LyricsSyncMode::Syllable) => Some(11),
         (LyricsProviderId::OriginalSynced, LyricsSyncMode::Word) => Some(12),
         (LyricsProviderId::OriginalSynced, LyricsSyncMode::Line) => Some(13),
-        (LyricsProviderId::Unison, LyricsSyncMode::Plain) => Some(14),
-        (LyricsProviderId::LrcLib, LyricsSyncMode::Plain) => Some(15),
-        (LyricsProviderId::YouTubeMusic, LyricsSyncMode::Plain) => Some(16),
+        (LyricsProviderId::LrcLib, LyricsSyncMode::Plain) => Some(14),
+        (LyricsProviderId::YouTubeMusic, LyricsSyncMode::Plain) => Some(15),
         _ => None,
     }
 }
@@ -127,25 +125,21 @@ impl LyricsResolver {
         let main_artist = artist.split(',').next().unwrap_or(artist).trim();
         let duration_ms = u64::from(duration_secs.unwrap_or(0)) * 1000;
 
-        let (better, unison, bini, portato, lrclib, kugou) = tokio::join!(
+        let (qq_music, better, bini, lrclib) = tokio::join!(
+            fetch_qq_music(http, &clean_title, main_artist, duration_secs, duration_ms),
             fetch_better_lyrics(http, &clean_title, main_artist, duration_secs, duration_ms, None),
-            fetch_unison(http, clean_id, &clean_title, main_artist, duration_secs),
             fetch_binilyrics(http, &clean_title, main_artist, duration_secs, duration_ms),
-            fetch_qq_portato(http, &clean_title, main_artist, duration_secs, duration_ms),
             fetch_lrclib(http, &clean_title, main_artist, duration_secs, duration_ms),
-            fetch_kugou_legato(http, &clean_title, main_artist, duration_ms),
         );
 
         let mut synced_candidates = Vec::new();
         let mut plain_candidates = Vec::new();
 
         for (provider, maybe_lyrics) in [
+            (LyricsProviderId::QqMusicPortato, qq_music),
             (LyricsProviderId::BetterLyrics, better),
-            (LyricsProviderId::Unison, unison),
             (LyricsProviderId::BiniLyrics, bini),
-            (LyricsProviderId::QqMusicPortato, portato),
             (LyricsProviderId::LrcLib, lrclib),
-            (LyricsProviderId::KuGouLegato, kugou),
         ] {
             if let Some(item) = maybe_lyrics {
                 classify_candidate(provider, item, &mut synced_candidates, &mut plain_candidates);
@@ -168,9 +162,9 @@ impl LyricsResolver {
             }
         }
 
-        if let Some(unison_or_lrc_plain) = pick_best_ranked(plain_candidates) {
-            self.write_cache(clean_id, &unison_or_lrc_plain);
-            return unison_or_lrc_plain;
+        if let Some(lrclib_plain) = pick_best_ranked(plain_candidates) {
+            self.write_cache(clean_id, &lrclib_plain);
+            return lrclib_plain;
         }
 
         if let Some(youtube_plain) = fetch_youtube_plain_lyrics(web_client, clean_id).await {
@@ -251,17 +245,17 @@ async fn fetch_original_synced(
     duration_secs: Option<u32>,
     duration_ms: u64,
 ) -> Option<TrackLyrics> {
-    let (better, unison, bini, lrclib) = tokio::join!(
+    let (qq_music, better, bini, lrclib) = tokio::join!(
+        fetch_qq_music(http, original_title, artist, duration_secs, duration_ms),
         fetch_better_lyrics(http, original_title, artist, duration_secs, duration_ms, None),
-        fetch_unison(http, "", original_title, artist, duration_secs),
         fetch_binilyrics(http, original_title, artist, duration_secs, duration_ms),
         fetch_lrclib(http, original_title, artist, duration_secs, duration_ms),
     );
     let mut synced = Vec::new();
     let mut unused_plain = Vec::new();
     for (provider, maybe_item) in [
+        (LyricsProviderId::QqMusicPortato, qq_music),
         (LyricsProviderId::BetterLyrics, better),
-        (LyricsProviderId::Unison, unison),
         (LyricsProviderId::BiniLyrics, bini),
         (LyricsProviderId::LrcLib, lrclib),
     ] {
@@ -329,19 +323,145 @@ async fn fetch_better_lyrics(
     })
 }
 
-async fn fetch_qq_portato(
+/// Decodifica entidades HTML comunes devueltas por el endpoint directo de QQ Music.
+pub fn decode_qq_html_entities(raw: &str) -> String {
+    raw.replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&#32;", " ")
+        .replace("&#58;", ":")
+        .replace("&#40;", "(")
+        .replace("&#41;", ")")
+        .replace("&#45;", "-")
+        .replace("&#46;", ".")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+async fn fetch_qq_music(
     http: &reqwest::Client,
     title: &str,
     artist: &str,
     duration_secs: Option<u32>,
     duration_ms: u64,
 ) -> Option<TrackLyrics> {
-    let mut item = fetch_better_lyrics(http, title, artist, duration_secs, duration_ms, Some("qq"))
-        .await?;
-    if item.sync_mode == LyricsSyncMode::Syllable {
-        item.sync_mode = LyricsSyncMode::Word;
+    if let Some(proxy_hit) =
+        fetch_better_lyrics(http, title, artist, duration_secs, duration_ms, Some("qq")).await
+        && matches!(
+            proxy_hit.sync_mode,
+            LyricsSyncMode::Syllable | LyricsSyncMode::Word | LyricsSyncMode::Line
+        )
+    {
+        return Some(proxy_hit);
     }
-    (item.sync_mode == LyricsSyncMode::Word).then_some(item)
+    fetch_qq_music_direct(http, title, artist, duration_secs, duration_ms).await
+}
+
+async fn fetch_qq_music_direct(
+    http: &reqwest::Client,
+    title: &str,
+    artist: &str,
+    duration_secs: Option<u32>,
+    duration_ms: u64,
+) -> Option<TrackLyrics> {
+    if title.is_empty() {
+        return None;
+    }
+    let query_text = format!("{title} {artist}");
+    let search_response = http
+        .get(QQ_SEARCH_API)
+        .query(&[
+            ("w", query_text.as_str()),
+            ("format", "json"),
+            ("p", "1"),
+            ("n", "5"),
+        ])
+        .header("Referer", QQ_REFERER)
+        .header("User-Agent", QQ_USER_AGENT)
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .send()
+        .await
+        .ok()?;
+    if !search_response.status().is_success() {
+        return None;
+    }
+    let search_json: Value = search_response.json().await.ok()?;
+    let list = search_json["data"]["song"]["list"].as_array()?;
+    let target_secs = duration_secs.filter(|secs| *secs > 0).map(f64::from);
+
+    let best_song = list
+        .iter()
+        .filter(|song| {
+            let Some(target) = target_secs else {
+                return true;
+            };
+            song["interval"]
+                .as_f64()
+                .is_some_and(|dur| (dur - target).abs() <= 6.0)
+        })
+        .min_by_key(|song| {
+            target_secs
+                .and_then(|target| {
+                    song["interval"]
+                        .as_f64()
+                        .map(|dur| ((dur - target).abs() * 10.0) as u64)
+                })
+                .unwrap_or(0)
+        })?;
+    let song_mid = best_song["songmid"]
+        .as_str()
+        .or_else(|| best_song["mid"].as_str())?
+        .trim();
+    if song_mid.is_empty() {
+        return None;
+    }
+
+    let lyric_response = http
+        .get(QQ_LYRIC_API)
+        .query(&[
+            ("songmid", song_mid),
+            ("format", "json"),
+            ("g_tk", "5381"),
+            ("nobase64", "1"),
+        ])
+        .header("Referer", QQ_REFERER)
+        .header("User-Agent", QQ_USER_AGENT)
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .send()
+        .await
+        .ok()?;
+    if !lyric_response.status().is_success() {
+        return None;
+    }
+    let lyric_json: Value = lyric_response.json().await.ok()?;
+    let raw_lyric = lyric_json["lyric"].as_str()?.trim();
+    if raw_lyric.is_empty() {
+        return None;
+    }
+    let decoded_lrc = if raw_lyric.contains('[') {
+        raw_lyric.to_owned()
+    } else {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(raw_lyric)
+            .ok()?;
+        String::from_utf8(bytes).ok()?
+    };
+    let clean_lrc = decode_qq_html_entities(&decoded_lrc);
+    let (sync_mode, lines) = parse_lrc_lyrics(&clean_lrc, duration_ms);
+    if lines.is_empty()
+        || !matches!(
+            sync_mode,
+            LyricsSyncMode::Syllable | LyricsSyncMode::Word | LyricsSyncMode::Line
+        )
+    {
+        return None;
+    }
+    Some(TrackLyrics {
+        provider: LyricsProviderId::QqMusicPortato.display_name().to_owned(),
+        sync_mode,
+        lines,
+    })
 }
 
 async fn fetch_binilyrics(
@@ -417,49 +537,6 @@ async fn fetch_binilyrics(
     })
 }
 
-async fn fetch_unison(
-    http: &reqwest::Client,
-    video_id: &str,
-    title: &str,
-    artist: &str,
-    duration_secs: Option<u32>,
-) -> Option<TrackLyrics> {
-    let duration_ms = u64::from(duration_secs.unwrap_or(0)) * 1000;
-    let duration_param = duration_secs.unwrap_or(0).to_string();
-    let response = http
-        .get(UNISON_API)
-        .query(&[
-            ("v", video_id),
-            ("song", title),
-            ("artist", artist),
-            ("duration", &duration_param),
-        ])
-        .header("User-Agent", LYRICS_USER_AGENT)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let payload: Value = response.json().await.ok()?;
-    let data = &payload["data"];
-    let format = data["format"].as_str()?;
-    let raw_text = data["lyrics"].as_str()?;
-
-    let (sync_mode, lines) = match format {
-        "ttml" => parse_ttml_lyrics(raw_text, duration_ms)?,
-        "lrc" => parse_lrc_lyrics(raw_text, duration_ms),
-        "plain" => (LyricsSyncMode::Plain, parse_plain_lyrics(raw_text)),
-        _ => return None,
-    };
-    (!lines.is_empty()).then(|| TrackLyrics {
-        provider: LyricsProviderId::Unison.display_name().to_owned(),
-        sync_mode,
-        lines,
-    })
-}
-
 async fn fetch_lrclib(
     http: &reqwest::Client,
     title: &str,
@@ -519,69 +596,6 @@ async fn fetch_lrclib(
     (!lines.is_empty()).then(|| TrackLyrics {
         provider: LyricsProviderId::LrcLib.display_name().to_owned(),
         sync_mode: LyricsSyncMode::Plain,
-        lines,
-    })
-}
-
-async fn fetch_kugou_legato(
-    http: &reqwest::Client,
-    title: &str,
-    artist: &str,
-    duration_ms: u64,
-) -> Option<TrackLyrics> {
-    if title.is_empty() {
-        return None;
-    }
-    let keyword = format!("{artist} - {title}");
-    let duration_param = duration_ms.to_string();
-    let search_response = http
-        .get(KUGOU_SEARCH_API)
-        .query(&[
-            ("ver", "1"),
-            ("man", "yes"),
-            ("client", "pc"),
-            ("keyword", keyword.as_str()),
-            ("duration", duration_param.as_str()),
-        ])
-        .header("User-Agent", LYRICS_USER_AGENT)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .send()
-        .await
-        .ok()?;
-    if !search_response.status().is_success() {
-        return None;
-    }
-    let search_json: Value = search_response.json().await.ok()?;
-    let candidate = search_json["candidates"].as_array()?.first()?;
-    let id = candidate["id"].as_str()?;
-    let accesskey = candidate["accesskey"].as_str()?;
-
-    let download_response = http
-        .get(KUGOU_DOWNLOAD_API)
-        .query(&[
-            ("ver", "1"),
-            ("client", "pc"),
-            ("id", id),
-            ("accesskey", accesskey),
-            ("fmt", "lrc"),
-            ("charset", "utf8"),
-        ])
-        .header("User-Agent", LYRICS_USER_AGENT)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .send()
-        .await
-        .ok()?;
-    if !download_response.status().is_success() {
-        return None;
-    }
-    let download_json: Value = download_response.json().await.ok()?;
-    let encoded = download_json["content"].as_str()?;
-    let decoded_bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
-    let lrc_text = String::from_utf8(decoded_bytes).ok()?;
-    let (_, lines) = parse_lrc_lyrics(&lrc_text, duration_ms);
-    (!lines.is_empty()).then(|| TrackLyrics {
-        provider: LyricsProviderId::KuGouLegato.display_name().to_owned(),
-        sync_mode: LyricsSyncMode::Line,
         lines,
     })
 }

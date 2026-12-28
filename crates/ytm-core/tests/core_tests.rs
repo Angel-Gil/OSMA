@@ -482,37 +482,57 @@ fn lyrics_parsers_handle_clean_title_rich_lrc_and_ttml() {
 
 #[test]
 fn lyrics_priority_matches_enabled_providers_without_netease() {
-    use ytm_core::lyrics::{LyricsProviderId, pick_best_ranked, provider_priority_rank};
+    use ytm_core::lyrics::{
+        LyricsProviderId, decode_qq_html_entities, pick_best_ranked, provider_priority_rank,
+    };
     use ytm_core::lyrics_parsers::clean_original_song_title;
     use ytm_core::models::TrackLyrics;
 
     assert_eq!(clean_original_song_title("Song Name (Remix) [Live]"), "Song Name");
     assert_eq!(clean_original_song_title("Track - Live at Arena"), "Track");
+    assert_eq!(
+        decode_qq_html_entities("I&apos;m&#32;here&#58; &quot;ok&quot; &amp; ready"),
+        "I'm here: \"ok\" & ready"
+    );
 
+    let r_qq_syl = provider_priority_rank(LyricsProviderId::QqMusicPortato, LyricsSyncMode::Syllable).unwrap();
+    let r_qq_word = provider_priority_rank(LyricsProviderId::QqMusicPortato, LyricsSyncMode::Word).unwrap();
+    let r_qq_line = provider_priority_rank(LyricsProviderId::QqMusicPortato, LyricsSyncMode::Line).unwrap();
     let r_better_syl = provider_priority_rank(LyricsProviderId::BetterLyrics, LyricsSyncMode::Syllable).unwrap();
-    let r_unison_syl = provider_priority_rank(LyricsProviderId::Unison, LyricsSyncMode::Syllable).unwrap();
-    let r_bini_syl = provider_priority_rank(LyricsProviderId::BiniLyrics, LyricsSyncMode::Syllable).unwrap();
-    let r_unison_word = provider_priority_rank(LyricsProviderId::Unison, LyricsSyncMode::Word).unwrap();
-    let r_portato_word = provider_priority_rank(LyricsProviderId::QqMusicPortato, LyricsSyncMode::Word).unwrap();
+    let r_better_word = provider_priority_rank(LyricsProviderId::BetterLyrics, LyricsSyncMode::Word).unwrap();
     let r_better_line = provider_priority_rank(LyricsProviderId::BetterLyrics, LyricsSyncMode::Line).unwrap();
+    let r_bini_syl = provider_priority_rank(LyricsProviderId::BiniLyrics, LyricsSyncMode::Syllable).unwrap();
+    let r_bini_word = provider_priority_rank(LyricsProviderId::BiniLyrics, LyricsSyncMode::Word).unwrap();
+    let r_bini_line = provider_priority_rank(LyricsProviderId::BiniLyrics, LyricsSyncMode::Line).unwrap();
     let r_lrc_line = provider_priority_rank(LyricsProviderId::LrcLib, LyricsSyncMode::Line).unwrap();
-    let r_kugou_line = provider_priority_rank(LyricsProviderId::KuGouLegato, LyricsSyncMode::Line).unwrap();
+    let r_orig_line = provider_priority_rank(LyricsProviderId::OriginalSynced, LyricsSyncMode::Line).unwrap();
+    let r_lrc_plain = provider_priority_rank(LyricsProviderId::LrcLib, LyricsSyncMode::Plain).unwrap();
     let r_yt_plain = provider_priority_rank(LyricsProviderId::YouTubeMusic, LyricsSyncMode::Plain).unwrap();
 
-    assert!(r_better_syl < r_unison_syl);
-    assert!(r_unison_syl < r_bini_syl);
-    assert!(r_bini_syl < r_unison_word);
-    assert!(r_unison_word < r_portato_word);
-    assert!(r_portato_word < r_better_line);
-    assert!(r_better_line < r_lrc_line);
-    assert!(r_lrc_line < r_kugou_line);
-    assert!(r_kugou_line < r_yt_plain);
+    assert!(r_qq_syl < r_qq_word);
+    assert!(r_qq_word < r_qq_line);
+    assert!(r_qq_line < r_better_syl);
+    assert!(r_better_syl < r_better_word);
+    assert!(r_better_word < r_better_line);
+    assert!(r_better_line < r_bini_syl);
+    assert!(r_bini_syl < r_bini_word);
+    assert!(r_bini_word < r_bini_line);
+    assert!(r_bini_line < r_lrc_line);
+    assert!(r_lrc_line < r_orig_line);
+    assert!(r_orig_line < r_lrc_plain);
+    assert!(r_lrc_plain < r_yt_plain);
+
+    assert!(provider_priority_rank(LyricsProviderId::Unison, LyricsSyncMode::Syllable).is_none());
+    assert!(provider_priority_rank(LyricsProviderId::Unison, LyricsSyncMode::Word).is_none());
+    assert!(provider_priority_rank(LyricsProviderId::Unison, LyricsSyncMode::Line).is_none());
+    assert!(provider_priority_rank(LyricsProviderId::Unison, LyricsSyncMode::Plain).is_none());
+    assert!(provider_priority_rank(LyricsProviderId::KuGouLegato, LyricsSyncMode::Line).is_none());
 
     let winner = pick_best_ranked(vec![
-        (r_kugou_line, TrackLyrics { provider: "KuGou".into(), sync_mode: LyricsSyncMode::Line, lines: vec![] }),
-        (r_bini_syl, TrackLyrics { provider: "BiniLyrics".into(), sync_mode: LyricsSyncMode::Syllable, lines: vec![] }),
+        (r_better_syl, TrackLyrics { provider: "Better Lyrics".into(), sync_mode: LyricsSyncMode::Syllable, lines: vec![] }),
+        (r_qq_line, TrackLyrics { provider: "QQ Music".into(), sync_mode: LyricsSyncMode::Line, lines: vec![] }),
     ]).unwrap();
-    assert_eq!(winner.provider, "BiniLyrics");
+    assert_eq!(winner.provider, "QQ Music");
 }
 
 #[test]

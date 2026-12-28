@@ -5,7 +5,6 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.os.Handler
@@ -13,10 +12,11 @@ import android.os.Looper
 import android.util.Log
 import com.ytma.app.constants.PlaybackConstants
 import com.ytma.app.data.auth.SecureSessionStore
-import com.ytma.app.domain.model.AudioOutputRoute
-import com.ytma.app.domain.model.EqualizerBandUi
+import com.ytma.app.domain.model.AudioOutputProfile
+import com.ytma.app.domain.model.DspAudioConfig
 import com.ytma.app.domain.model.EqualizerPreset
 import com.ytma.app.domain.model.EqualizerUiState
+import com.ytma.app.domain.model.defaultTenBands
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,32 +24,36 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.roundToInt
 
 /**
- * Controla `Equalizer`, `BassBoost`, `Virtualizer` 3D y `LoudnessEnhancer` con perfiles
- * automaticos independientes para Altavoz vs Audifonos / Bluetooth.
+ * Orquesta el DSP PCM16 de 10 bandas (`TenBandDspAudioProcessor`), `BassBoost`,
+ * `Virtualizer` 3D y `LoudnessEnhancer` con perfiles independientes por dispositivo Bluetooth.
  */
 class AudioEqualizerController(
     context: Context,
     private val sessionStore: SecureSessionStore
 ) {
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedSessionId: Int = 0
     private var currentTrackLoudnessDb: Float? = null
     private var callbackRegistered = false
+    private var trackOverrideActive = false
 
-    private val _state = MutableStateFlow(loadStateForRoute(detectCurrentRoute()))
+    private val _state = MutableStateFlow(loadStateForProfile(detectCurrentProfile()))
     val state: StateFlow<EqualizerUiState> = _state.asStateFlow()
+
+    @Volatile
+    var activeDspConfig: DspAudioConfig = buildDspConfig(_state.value)
+        private set
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            refreshOutputRouteProfile()
+            refreshOutputProfile()
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-            refreshOutputRouteProfile()
+            refreshOutputProfile()
         }
     }
 
@@ -64,27 +68,6 @@ class AudioEqualizerController(
         if (audioSessionId <= 0 || audioSessionId == attachedSessionId) return
         releaseEffects()
         attachedSessionId = audioSessionId
-
-        runCatching {
-            val eq = Equalizer(0, audioSessionId)
-            val range = eq.bandLevelRange
-            val minMb = range.getOrNull(0)?.toInt() ?: -1500
-            val maxMb = range.getOrNull(1)?.toInt() ?: 1500
-            val route = _state.value.activeOutputRoute
-            val savedLevels = sessionStore.getEqBandLevelsMb(route)
-            val count = eq.numberOfBands.toInt()
-
-            val bands = (0 until count).map { idx ->
-                val centerHz = eq.getCenterFreq(idx.toShort()) / 1000
-                val level = (savedLevels.getOrNull(idx) ?: 0).coerceIn(minMb, maxMb)
-                EqualizerBandUi(index = idx, centerHz = centerHz, levelMb = level)
-            }
-            _state.update { it.copy(minLevelMb = minMb, maxLevelMb = maxMb, bands = bands) }
-            equalizer = eq
-            applyStateToHardware()
-        }.onFailure { error ->
-            Log.w(PlaybackConstants.LOG_TAG, "Equalizer DSP no disponible", error)
-        }
 
         runCatching {
             bassBoost = BassBoost(0, audioSessionId)
@@ -120,68 +103,119 @@ class AudioEqualizerController(
         applyLoudnessToHardware()
     }
 
+    fun applyTrackAudioOverride(balance: Float, monoEnabled: Boolean, crossfeedPercent: Int) {
+        trackOverrideActive = true
+        _state.update {
+            it.copy(
+                balance = balance.coerceIn(-1f, 1f),
+                monoEnabled = monoEnabled,
+                crossfeedPercent = crossfeedPercent.coerceIn(0, 100)
+            )
+        }
+        publishDspConfig()
+    }
+
+    fun clearTrackAudioOverride() {
+        if (!trackOverrideActive) return
+        trackOverrideActive = false
+        val profile = _state.value.activeProfile
+        _state.update {
+            it.copy(
+                balance = sessionStore.getBalance(profile),
+                monoEnabled = sessionStore.isMonoEnabled(profile),
+                crossfeedPercent = sessionStore.getCrossfeedPercent(profile)
+            )
+        }
+        publishDspConfig()
+    }
+
     fun setEnabled(enabled: Boolean) {
-        val route = _state.value.activeOutputRoute
-        sessionStore.setEqEnabled(enabled, route)
+        val profile = _state.value.activeProfile
+        sessionStore.setEqEnabled(enabled, profile)
         _state.update { it.copy(enabled = enabled) }
-        applyStateToHardware()
+        publishDspConfig()
         applyBassBoostToHardware()
         applyVirtualizerToHardware()
     }
 
     fun selectPreset(preset: EqualizerPreset) {
         val current = _state.value
-        val route = current.activeOutputRoute
+        val profile = current.activeProfile
         val updatedBands = current.bands.mapIndexed { idx, band ->
             val gainDb = preset.gainsDb.getOrElse(idx) { 0f }
             val levelMb = (gainDb * 100f).roundToInt().coerceIn(current.minLevelMb, current.maxLevelMb)
             band.copy(levelMb = levelMb)
         }
-        sessionStore.setEqPreset(preset, route)
-        sessionStore.setEqBandLevelsMb(updatedBands.map { it.levelMb }, route)
+        sessionStore.setEqPreset(preset, profile)
+        sessionStore.setEqBandLevelsMb(updatedBands.map { it.levelMb }, profile)
         _state.update { it.copy(preset = preset, bands = updatedBands) }
-        applyStateToHardware()
+        publishDspConfig()
     }
 
     fun setBandLevel(bandIndex: Int, levelMb: Int) {
         val current = _state.value
-        val route = current.activeOutputRoute
+        val profile = current.activeProfile
         val clamped = levelMb.coerceIn(current.minLevelMb, current.maxLevelMb)
         val updatedBands = current.bands.map { band ->
             if (band.index == bandIndex) band.copy(levelMb = clamped) else band
         }
-        sessionStore.setEqPreset(EqualizerPreset.CUSTOM, route)
-        sessionStore.setEqBandLevelsMb(updatedBands.map { it.levelMb }, route)
+        sessionStore.setEqPreset(EqualizerPreset.CUSTOM, profile)
+        sessionStore.setEqBandLevelsMb(updatedBands.map { it.levelMb }, profile)
         _state.update { it.copy(preset = EqualizerPreset.CUSTOM, bands = updatedBands) }
-        runCatching {
-            if (current.enabled) equalizer?.setBandLevel(bandIndex.toShort(), clamped.toShort())
-        }
+        publishDspConfig()
     }
 
     fun setBassBoostPercent(percent: Int) {
         val safe = percent.coerceIn(0, 100)
-        sessionStore.setBassBoostPercent(safe, _state.value.activeOutputRoute)
+        sessionStore.setBassBoostPercent(safe, _state.value.activeProfile)
         _state.update { it.copy(bassBoostPercent = safe) }
         applyBassBoostToHardware()
     }
 
     fun setVirtualizerPercent(percent: Int) {
         val safe = percent.coerceIn(0, 100)
-        sessionStore.setVirtualizerPercent(safe, _state.value.activeOutputRoute)
+        sessionStore.setVirtualizerPercent(safe, _state.value.activeProfile)
         _state.update { it.copy(virtualizerPercent = safe) }
         applyVirtualizerToHardware()
+    }
+
+    fun setBalance(balance: Float) {
+        val safe = balance.coerceIn(-1f, 1f)
+        if (!trackOverrideActive) {
+            sessionStore.setBalance(safe, _state.value.activeProfile)
+        }
+        _state.update { it.copy(balance = safe) }
+        publishDspConfig()
+    }
+
+    fun setMonoEnabled(enabled: Boolean) {
+        if (!trackOverrideActive) {
+            sessionStore.setMonoEnabled(enabled, _state.value.activeProfile)
+        }
+        _state.update { it.copy(monoEnabled = enabled) }
+        publishDspConfig()
+    }
+
+    fun setCrossfeedPercent(percent: Int) {
+        val safe = percent.coerceIn(0, 100)
+        if (!trackOverrideActive) {
+            sessionStore.setCrossfeedPercent(safe, _state.value.activeProfile)
+        }
+        _state.update { it.copy(crossfeedPercent = safe) }
+        publishDspConfig()
     }
 
     fun resetFlat() {
         selectPreset(EqualizerPreset.FLAT)
         setBassBoostPercent(0)
         setVirtualizerPercent(0)
+        setBalance(0f)
+        setMonoEnabled(false)
+        setCrossfeedPercent(0)
     }
 
     fun releaseEffects() {
         attachedSessionId = 0
-        runCatching { equalizer?.release() }
-        equalizer = null
         runCatching { bassBoost?.release() }
         bassBoost = null
         runCatching { virtualizer?.release() }
@@ -198,49 +232,50 @@ class AudioEqualizerController(
         }
     }
 
-    private fun refreshOutputRouteProfile() {
-        val newRoute = detectCurrentRoute()
-        if (newRoute == _state.value.activeOutputRoute) return
-        val currentBands = _state.value.bands
-        val savedLevels = sessionStore.getEqBandLevelsMb(newRoute)
-        val mergedBands = currentBands.mapIndexed { idx, band ->
-            band.copy(levelMb = (savedLevels.getOrNull(idx) ?: 0).coerceIn(_state.value.minLevelMb, _state.value.maxLevelMb))
-        }
+    private fun refreshOutputProfile() {
+        val newProfile = detectCurrentProfile()
+        if (newProfile.key == _state.value.activeProfile.key) return
+        val next = loadStateForProfile(newProfile)
         _state.update {
-            it.copy(
-                activeOutputRoute = newRoute,
-                enabled = sessionStore.isEqEnabled(newRoute),
-                preset = sessionStore.getEqPreset(newRoute),
-                bands = mergedBands,
-                bassBoostPercent = sessionStore.getBassBoostPercent(newRoute),
-                virtualizerPercent = sessionStore.getVirtualizerPercent(newRoute)
-            )
+            if (trackOverrideActive) {
+                next.copy(
+                    balance = it.balance,
+                    monoEnabled = it.monoEnabled,
+                    crossfeedPercent = it.crossfeedPercent
+                )
+            } else {
+                next
+            }
         }
-        applyStateToHardware()
+        publishDspConfig()
         applyBassBoostToHardware()
         applyVirtualizerToHardware()
     }
 
-    private fun detectCurrentRoute(): AudioOutputRoute {
+    private fun detectCurrentProfile(): AudioOutputProfile {
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val hasHeadphones = outputs.any { device ->
-            device.type in HEADPHONE_DEVICE_TYPES
+        val btDevice = outputs.firstOrNull { device -> device.type in BLUETOOTH_DEVICE_TYPES }
+        if (btDevice != null) {
+            return AudioOutputProfile.bluetooth(btDevice.productName?.toString())
         }
-        return if (hasHeadphones) AudioOutputRoute.HEADPHONES else AudioOutputRoute.SPEAKER
+        val wiredDevice = outputs.firstOrNull { device -> device.type in WIRED_DEVICE_TYPES }
+        if (wiredDevice != null) {
+            return AudioOutputProfile.WIRED_HEADPHONES
+        }
+        return AudioOutputProfile.SPEAKER
     }
 
-    private fun applyStateToHardware() {
-        val current = _state.value
-        runCatching {
-            val eq = equalizer ?: return
-            eq.enabled = current.enabled
-            current.bands.forEach { band ->
-                eq.setBandLevel(band.index.toShort(), band.levelMb.toShort())
-            }
-        }.onFailure { error ->
-            Log.w(PlaybackConstants.LOG_TAG, "No se pudo aplicar Equalizer", error)
-        }
+    private fun publishDspConfig() {
+        activeDspConfig = buildDspConfig(_state.value)
     }
+
+    private fun buildDspConfig(ui: EqualizerUiState): DspAudioConfig = DspAudioConfig(
+        eqEnabled = ui.enabled,
+        bandGainsDb = FloatArray(ui.bands.size) { idx -> ui.bands[idx].levelMb / 100f },
+        balance = ui.balance,
+        monoEnabled = ui.monoEnabled,
+        crossfeedPercent = ui.crossfeedPercent
+    )
 
     private fun applyBassBoostToHardware() {
         val current = _state.value
@@ -287,18 +322,24 @@ class AudioEqualizerController(
         }
     }
 
-    private fun loadStateForRoute(route: AudioOutputRoute): EqualizerUiState {
-        val base = EqualizerUiState(activeOutputRoute = route)
-        val savedLevels = sessionStore.getEqBandLevelsMb(route)
-        val bands = base.bands.mapIndexed { idx, band ->
-            band.copy(levelMb = savedLevels.getOrNull(idx) ?: 0)
+    private fun loadStateForProfile(profile: AudioOutputProfile): EqualizerUiState {
+        val baseBands = defaultTenBands()
+        val savedLevels = sessionStore.getEqBandLevelsMb(profile)
+        val preset = sessionStore.getEqPreset(profile)
+        val bands = baseBands.mapIndexed { idx, band ->
+            val fallbackMb = (preset.gainsDb.getOrElse(idx) { 0f } * 100f).roundToInt()
+            band.copy(levelMb = (savedLevels.getOrNull(idx) ?: fallbackMb).coerceIn(-1200, 1200))
         }
-        return base.copy(
-            enabled = sessionStore.isEqEnabled(route),
-            preset = sessionStore.getEqPreset(route),
+        return EqualizerUiState(
+            enabled = sessionStore.isEqEnabled(profile),
+            preset = preset,
             bands = bands,
-            bassBoostPercent = sessionStore.getBassBoostPercent(route),
-            virtualizerPercent = sessionStore.getVirtualizerPercent(route),
+            bassBoostPercent = sessionStore.getBassBoostPercent(profile),
+            virtualizerPercent = sessionStore.getVirtualizerPercent(profile),
+            balance = sessionStore.getBalance(profile),
+            monoEnabled = sessionStore.isMonoEnabled(profile),
+            crossfeedPercent = sessionStore.getCrossfeedPercent(profile),
+            activeProfile = profile,
             volumeNormalizationEnabled = sessionStore.isVolumeNormalizationEnabled()
         )
     }
@@ -306,13 +347,16 @@ class AudioEqualizerController(
     companion object {
         private const val TARGET_LUFS_DB = -14.0f
         private const val MAX_LOUDNESS_GAIN_MB = 900
-        private val HEADPHONE_DEVICE_TYPES = setOf(
+        private val BLUETOOTH_DEVICE_TYPES = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_HEARING_AID
+        )
+        private val WIRED_DEVICE_TYPES = setOf(
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_HEARING_AID
+            AudioDeviceInfo.TYPE_USB_HEADSET
         )
     }
 }

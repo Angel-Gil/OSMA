@@ -1,12 +1,16 @@
 package com.ytma.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -32,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -71,6 +76,14 @@ fun SwipeableCoverPager(
     val latestOnSelect by rememberUpdatedState(onSelectQueueIndex)
     val latestOnDoubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
     var seekBadgeText by remember { mutableStateOf<String?>(null) }
+    val activeTrackId = queue.getOrNull(currentIndex)?.id
+    val coverBurst = remember { Animatable(0f) }
+
+    LaunchedEffect(activeTrackId) {
+        if (activeTrackId == null) return@LaunchedEffect
+        coverBurst.snapTo(1f)
+        coverBurst.animateTo(0f, tween(durationMillis = 680, easing = FastOutSlowInEasing))
+    }
 
     LaunchedEffect(seekBadgeText) {
         if (seekBadgeText != null) {
@@ -119,12 +132,14 @@ fun SwipeableCoverPager(
             .clipToBounds()
     ) { page ->
         val item = queue[page]
-        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-            .absoluteValue
-            .coerceIn(0f, 1f)
+        val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+        val pageOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
         val pagerScale = lerp(1f, 0.88f, pageOffset)
         val alpha = lerp(1f, 0.58f, pageOffset)
-        val combinedScale = if (page == currentIndex) pagerScale * playPauseScale * beatScale else pagerScale
+        val burstValue = if (page == currentIndex) coverBurst.value else 0f
+        val popScale = 1f - (0.05f * burstValue)
+        val tiltY = (signedOffset * -12f).coerceIn(-16f, 16f)
+        val combinedScale = if (page == currentIndex) pagerScale * playPauseScale * beatScale * popScale else pagerScale
 
         BoxWithConstraints(
             modifier = Modifier
@@ -147,6 +162,21 @@ fun SwipeableCoverPager(
             contentAlignment = Alignment.Center
         ) {
             val coverSize = min(maxWidth * 0.82f, maxHeight * 0.88f).coerceAtLeast(96.dp)
+            if (page == currentIndex && (burstValue > 0.01f || activeBeat > 0.02f)) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val radius = (size.minDimension * (0.48f + 0.14f * (1f - burstValue) + 0.08f * activeBeat))
+                    val glowAlpha = (0.42f * burstValue + 0.18f * activeBeat).coerceIn(0f, 0.55f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accentColor.copy(alpha = glowAlpha), Color.Transparent),
+                            center = center,
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = center
+                    )
+                }
+            }
             ArtworkImage(
                 candidates = item.artworkFor(1080),
                 contentDescription = item.title,
@@ -156,6 +186,8 @@ fun SwipeableCoverPager(
                     .graphicsLayer {
                         scaleX = combinedScale
                         scaleY = combinedScale
+                        rotationY = tiltY
+                        cameraDistance = 14f * density
                         this.alpha = alpha
                     }
                     .shadow(

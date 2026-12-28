@@ -10,7 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.ytma.app.domain.model.AppIncomingAction
 import com.ytma.app.domain.model.DeepLinkParser
+import com.ytma.app.domain.model.UniversalLinkParser
 import com.ytma.app.ui.screens.YtmaRootScreen
 import com.ytma.app.ui.theme.YtmaTheme
 
@@ -40,14 +42,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        val link = DeepLinkParser.parse(intent.dataString) ?: return
+        if (intent == null) return
         val container = (application as YtmaApplication).container
-        container.queuePlaybackManager.playDeepLinkTrack(
-            videoId = link.videoId,
-            titleHint = link.titleHint,
-            artistHint = link.artistHint
-        )
+
+        val shortcut = intent.getStringExtra("ytma_shortcut")?.takeIf { it.isNotBlank() }
+        if (shortcut != null) {
+            container.emitIncomingAction(AppIncomingAction.OpenShortcut(shortcut))
+            return
+        }
+
+        val rawText = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            else -> null
+        } ?: return
+
+        val extractedUrl = UniversalLinkParser.extractFirstUrl(rawText) ?: rawText
+        val ytLink = DeepLinkParser.parse(extractedUrl)
+        if (ytLink != null) {
+            container.emitIncomingAction(AppIncomingAction.PlayDeepLink(ytLink))
+            return
+        }
+        val externalLink = UniversalLinkParser.parseExternal(rawText)
+        if (externalLink != null) {
+            container.emitIncomingAction(AppIncomingAction.ResolveExternalLink(externalLink))
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

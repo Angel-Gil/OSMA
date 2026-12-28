@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -79,6 +80,8 @@ class QueuePreloader(
         if (tracks.isEmpty()) return
         val quality = sessionStore.getPreferredQuality()
         preloadJob = scope.launch {
+            // Espera breve para no saturar la red al saltar varias pistas seguidas.
+            delay(1_200L)
             for (track in tracks) {
                 if (!networkMonitor.isOnline.value) break
                 if (sessionStore.isWifiOnlyDownloadsEnabled() && !networkMonitor.isWifiConnected.value) break

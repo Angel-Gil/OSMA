@@ -1,0 +1,81 @@
+/* Variables globales de diseño de YTMA (sincronizadas con Color.kt de Android) */
+:root {
+  --bg-base: #0A0A0E;
+  --bg-surface: #13131B;
+  --bg-surface-variant: #1D1D28;
+  --bg-elevated: #21212E;
+  --bg-header: rgba(10, 10, 14, 0.8);
+  --bg-code: #0D0D14;
+
+  --accent-primary: #FF4E45;
+  --accent-primary-hover: #FF665E;
+  --accent-primary-soft: rgba(255, 78, 69, 0.14);
+  --accent-gold: #E8B85A;
+  --accent-gold-soft: rgba(232, 184, 90, 0.14);
+  --accent-amber: #FFB74D;
+  --accent-green: #69F0AE;
+  --accent-green-soft: rgba(105, 240, 174, 0.12);
+  --accent-blue: #42A5F5;
+  --accent-blue-soft: rgba(66, 165, 245, 0.12);
+  --accent-teal: #26A69A;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #D0D0E2;
+  --text-muted: #9090A8;
+  --text-on-accent: #FFFFFF;
+
+  --border-subtle: #2C2C3A;
+  --border-strong: #3E3E52;
+
+  --font-display: "Space Grotesk", system-ui, -apple-system, sans-serif;
+  --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+  --space-9: 96px;
+
+  --container-max: 1200px;
+  --header-height: 70px;
+
+  --shadow-card: 0 12px 36px rgba(0, 0, 0, 0.35);
+  --shadow-glow: 0 0 42px rgba(255, 78, 69, 0.2);
+  --shadow-phone: 0 32px 80px rgba(0, 0, 0, 0.65);
+
+  --transition-fast: 160ms ease;
+  --transition-normal: 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Tema negro puro AMOLED global (igual que el ajuste de la app Android) */
+[data-theme="amoled"] {
+  --bg-base: #000000;
+  --bg-surface: #07070A;
+  --bg-surface-variant: #101016;
+  --bg-elevated: #14141C;
+  --bg-header: rgba(0, 0, 0, 0.88);
+  --bg-code: #050508;
+  --border-subtle: #1D1D26;
+  --border-strong: #2C2C38;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
