@@ -16,10 +16,15 @@ pub mod player_clients;
 pub mod sponsorblock;
 pub mod stream_resolver;
 pub mod tagger;
+pub mod topic_resolver;
 pub mod web_remix;
+pub mod youtube_web;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -40,8 +45,9 @@ use crate::lyrics::LyricsResolver;
 use crate::models::{
     AccountProfile, ArtistDetail, AudioQuality, BackupImportSummary, CollectionDetail,
     CollectionKind, ContentLocale, EntityLink, HomeFeed, RecapSummary, ResolvedStream,
-    SearchFilter, SearchResults, SkipSegment, StreamSourceKind, TaggedDownloadMetadata, TrackItem,
-    TrackLyrics,
+    ResolvedVideoStream, SearchFilter, SearchResults, SkipSegment, StreamSourceKind,
+    TaggedDownloadMetadata, TrackItem, TrackLyrics, VideoCodecPreference, VideoSubtitleCue,
+    YoutubeFeed, YoutubeVideoItem,
 };
 use crate::parsers::artist::parse_artist_detail;
 use crate::parsers::collection::{parse_collection_detail, parse_next_queue};
@@ -51,7 +57,13 @@ use crate::parsers::search::parse_search_results;
 use crate::player_clients::fetch_album_queue;
 use crate::sponsorblock::fetch_skip_segments;
 use crate::stream_resolver::StreamResolver;
+use crate::topic_resolver::{
+    build_topic_search_query, is_strict_topic_match, prioritize_and_deduplicate_tracks,
+};
 use crate::web_remix::WebRemixClient;
+
+const TOPIC_CACHE_MAX_ENTRIES: usize = 256;
+const TOPIC_LOOKUP_TIMEOUT_MS: u64 = 1600;
 
 /// Motor principal asincrono de YouTube Music sin dependencias de interfaz grafica.
 pub struct YtmEngine {
@@ -61,6 +73,8 @@ pub struct YtmEngine {
     history_store: HistoryStore,
     local_library: LocalLibraryStore,
     lyrics_resolver: LyricsResolver,
+    prefer_topic_audio: AtomicBool,
+    topic_cache: Mutex<HashMap<String, Option<TrackItem>>>,
 }
 
 impl YtmEngine {
@@ -81,7 +95,59 @@ impl YtmEngine {
             history_store,
             local_library,
             lyrics_resolver,
+            prefer_topic_audio: AtomicBool::new(true),
+            topic_cache: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub fn set_prefer_topic_audio(&self, enabled: bool) {
+        self.prefer_topic_audio.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn prefer_topic_audio(&self) -> bool {
+        self.prefer_topic_audio.load(Ordering::Relaxed)
+    }
+
+    /// Intenta sustituir una pista de video por su equivalente oficial Topic (`ATV`).
+    pub async fn resolve_topic_track(&self, track: TrackItem) -> TrackItem {
+        if !self.prefer_topic_audio() || track.is_topic_audio || track.video_id.trim().is_empty() {
+            return track;
+        }
+        if let Ok(cache) = self.topic_cache.lock()
+            && let Some(cached) = cache.get(&track.video_id)
+        {
+            return cached.clone().unwrap_or(track);
+        }
+        let Some(query) = build_topic_search_query(&track) else {
+            self.store_topic_cache(track.video_id.clone(), None);
+            return track;
+        };
+
+        let lookup = tokio::time::timeout(
+            Duration::from_millis(TOPIC_LOOKUP_TIMEOUT_MS),
+            self.search_filtered(&query, SearchFilter::Songs),
+        )
+        .await;
+
+        let Ok(Ok(results)) = lookup else {
+            return track;
+        };
+        let matched = results
+            .tracks
+            .into_iter()
+            .take(6)
+            .find(|candidate| is_strict_topic_match(&track, candidate));
+        self.store_topic_cache(track.video_id.clone(), matched.clone());
+        matched.unwrap_or(track)
+    }
+
+    fn store_topic_cache(&self, video_id: String, resolved: Option<TrackItem>) {
+        if let Ok(mut cache) = self.topic_cache.lock() {
+            if cache.len() >= TOPIC_CACHE_MAX_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(video_id, resolved);
+        }
     }
 
     pub fn set_locale(&self, locale: ContentLocale) {
@@ -113,6 +179,14 @@ impl YtmEngine {
             feed.shelves.extend(extra_shelves);
             feed.continuation = next_token;
             followed += 1;
+        }
+        if self.prefer_topic_audio() {
+            for shelf in &mut feed.shelves {
+                if !shelf.tracks.is_empty() {
+                    let tracks = std::mem::take(&mut shelf.tracks);
+                    shelf.tracks = prioritize_and_deduplicate_tracks(tracks);
+                }
+            }
         }
         Ok(feed)
     }
@@ -156,7 +230,11 @@ impl YtmEngine {
             body["params"] = json!(value);
         }
         let response = self.web_client.post_endpoint("search", body).await?;
-        Ok(parse_search_results(&response))
+        let mut results = parse_search_results(&response);
+        if self.prefer_topic_audio() && filter == SearchFilter::All {
+            results.tracks = prioritize_and_deduplicate_tracks(results.tracks);
+        }
+        Ok(results)
     }
 
     /// Obtiene sugerencias en vivo de busqueda desde InnerTube (maximo 8).
@@ -260,6 +338,13 @@ impl YtmEngine {
                 });
             }
         }
+        if self.prefer_topic_audio()
+            && (detail.summary.kind == CollectionKind::Mix
+                || clean_id.starts_with("VLRD")
+                || clean_id.starts_with("RD"))
+        {
+            detail.tracks = prioritize_and_deduplicate_tracks(detail.tracks);
+        }
         Ok(detail)
     }
 
@@ -276,7 +361,12 @@ impl YtmEngine {
             "isAudioOnly": true,
         });
         let response = self.web_client.post_endpoint("next", body).await?;
-        Ok(parse_next_queue(&response))
+        let tracks = parse_next_queue(&response);
+        if self.prefer_topic_audio() {
+            Ok(prioritize_and_deduplicate_tracks(tracks))
+        } else {
+            Ok(tracks)
+        }
     }
 
     /// Resuelve un stream listo para reproducir sin corte en 1 MiB.
@@ -413,7 +503,7 @@ impl YtmEngine {
             .map_err(|error| CoreError::Parse(format!("No se pudo generar el respaldo: {error}")))
     }
 
-    /// Importa y fusiona un respaldo JSON generado por YTMA sin duplicar registros.
+    /// Importa y fusiona un respaldo JSON generado por OSMA sin duplicar registros.
     pub fn import_local_backup_json(&self, raw_json: &str) -> Result<BackupImportSummary, CoreError> {
         let payload: LocalBackupPayload = serde_json::from_str(raw_json)
             .map_err(|error| CoreError::InvalidInput(format!("Respaldo JSON inválido: {error}")))?;
@@ -530,6 +620,95 @@ impl YtmEngine {
             channels,
             quality,
         )
+    }
+
+    pub async fn youtube_home(&self, chip_params: Option<&str>) -> Result<YoutubeFeed, CoreError> {
+        let locale = self.web_client.locale();
+        let session = self.web_client.auth_session();
+        let visitor = if session.is_none() {
+            self.web_client.visitor_data(false).await.ok()
+        } else {
+            None
+        };
+        youtube_web::fetch_youtube_home(
+            &self.http,
+            &locale,
+            chip_params,
+            session.as_ref(),
+            visitor.as_deref(),
+        )
+        .await
+    }
+
+    pub async fn youtube_search(&self, query: &str) -> Result<Vec<YoutubeVideoItem>, CoreError> {
+        let locale = self.web_client.locale();
+        let session = self.web_client.auth_session();
+        let visitor = if session.is_none() {
+            self.web_client.visitor_data(false).await.ok()
+        } else {
+            None
+        };
+        youtube_web::search_youtube(
+            &self.http,
+            &locale,
+            query,
+            session.as_ref(),
+            visitor.as_deref(),
+        )
+        .await
+    }
+
+    pub async fn youtube_related(&self, video_id: &str) -> Result<Vec<YoutubeVideoItem>, CoreError> {
+        let locale = self.web_client.locale();
+        // Sin cookie de cuenta para que /next devuelva videos realmente relacionados con el tema actual.
+        let visitor = self.web_client.visitor_data(false).await.ok();
+        youtube_web::fetch_youtube_related(&self.http, &locale, video_id, None, visitor.as_deref())
+            .await
+    }
+
+    pub async fn resolve_video_stream(
+        &self,
+        video_id: &str,
+        max_height: u32,
+    ) -> Result<ResolvedVideoStream, CoreError> {
+        self.stream_resolver
+            .resolve_video_stream(&self.http, video_id, max_height)
+            .await
+    }
+
+    pub async fn resolve_video_stream_with_options(
+        &self,
+        video_id: &str,
+        max_height: u32,
+        codec_pref: VideoCodecPreference,
+        preferred_audio_track_id: Option<&str>,
+    ) -> Result<ResolvedVideoStream, CoreError> {
+        self.stream_resolver
+            .resolve_video_stream_with_options(
+                &self.http,
+                video_id,
+                max_height,
+                codec_pref,
+                preferred_audio_track_id,
+            )
+            .await
+    }
+
+    pub async fn fetch_video_subtitles(
+        &self,
+        base_url: &str,
+    ) -> Result<Vec<VideoSubtitleCue>, CoreError> {
+        player_clients::fetch_video_subtitles(&self.http, base_url).await
+    }
+
+    pub async fn resolve_video_download_stream(
+        &self,
+        video_id: &str,
+        max_height: u32,
+    ) -> Result<ResolvedVideoStream, CoreError> {
+        self.stream_resolver
+            .resolve_video_download_stream(&self.http, video_id, max_height)
+            .await
     }
 }
 

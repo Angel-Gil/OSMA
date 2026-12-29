@@ -13,7 +13,7 @@ license = "GPL-3.0-only"
 
 [profile.release]
 opt-level = "z"
-lto = true
+lto = "thin"
 panic = "abort"
 strip = "none"
-codegen-units = 1
+codegen-units = 4

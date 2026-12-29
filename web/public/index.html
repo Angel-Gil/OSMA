@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>YTMA — Cliente Nativo de YouTube Music para Android</title>
+  <title>OSMA — Cliente Nativo de YouTube Music para Android</title>
   <meta name="description" content="Reproduce música sin cortes a 30 segundos, 100% sin cuenta, con motor en Rust, 120 Hz, Beat Pulse, Crossfade 0 ms y descargas MP3/M4A etiquetadas." />
   <meta name="theme-color" content="#0A0A0E" />
-  <meta property="og:title" content="YTMA — YouTube Music Nativo en Rust para Android" />
+  <meta property="og:title" content="OSMA — YouTube Music Nativo en Rust para Android" />
   <meta property="og:description" content="Audio continuo sin cortes, Crossfade ping-pong A/B, letras karaoke 120 Hz, Beat Pulse PCM y descargas MP3/M4A con metadatos completos." />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
@@ -22,9 +22,9 @@
 
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="index.html" aria-label="YTMA Inicio">
-        <img class="brand-mark" src="assets/favicon.svg" alt="Logo YTMA" width="34" height="34" />
-        <span>YTMA</span>
+      <a class="brand" href="index.html" aria-label="OSMA Inicio">
+        <img class="brand-mark" src="assets/favicon.svg" alt="Logo OSMA" width="34" height="34" />
+        <span>OSMA</span>
         <span class="brand-version" data-release-version>v0.2.0</span>
       </a>
 
@@ -40,7 +40,7 @@
           <span class="amoled-dot" aria-hidden="true"></span>
           <span class="amoled-label">Oscuro</span>
         </button>
-        <a class="btn btn-primary btn-sm" data-release-apk href="https://github.com/Angel-Gil/YTMA/releases/latest" target="_blank" rel="noopener noreferrer">
+        <a class="btn btn-primary btn-sm" data-release-apk href="https://github.com/Angel-Gil/OSMA/releases/latest" target="_blank" rel="noopener noreferrer">
           Descargar APK
         </a>
         <button class="mobile-menu-btn" type="button" data-mobile-menu-btn aria-expanded="false" aria-controls="mobile-drawer" aria-label="Abrir menú">
@@ -55,7 +55,7 @@
     <a class="nav-link" href="#arquitectura">Arquitectura</a>
     <a class="nav-link" href="#instalar">Instalar</a>
     <a class="nav-link" href="docs.html">Documentación</a>
-    <a class="btn btn-primary" data-release-apk href="https://github.com/Angel-Gil/YTMA/releases/latest" target="_blank" rel="noopener noreferrer">
+    <a class="btn btn-primary" data-release-apk href="https://github.com/Angel-Gil/OSMA/releases/latest" target="_blank" rel="noopener noreferrer">
       Descargar APK (<span data-release-version>v0.2.0</span>)
     </a>
   </nav>
@@ -83,13 +83,13 @@
           </p>
 
           <div class="hero-cta-row">
-            <a class="btn btn-primary btn-lg" data-release-apk href="https://github.com/Angel-Gil/YTMA/releases/latest" target="_blank" rel="noopener noreferrer">
+            <a class="btn btn-primary btn-lg" data-release-apk href="https://github.com/Angel-Gil/OSMA/releases/latest" target="_blank" rel="noopener noreferrer">
               Descargar APK · <span data-release-version>v0.2.0</span>
             </a>
             <a class="btn btn-secondary btn-lg" href="docs.html">
               Explorar documentación →
             </a>
-            <a class="btn btn-ghost btn-lg" href="https://github.com/Angel-Gil/YTMA" target="_blank" rel="noopener noreferrer">
+            <a class="btn btn-ghost btn-lg" href="https://github.com/Angel-Gil/OSMA" target="_blank" rel="noopener noreferrer">
               Ver en GitHub
             </a>
           </div>
@@ -102,7 +102,7 @@
         </div>
 
         <div class="hero-visual">
-          <div class="phone-frame" aria-label="Vista previa interactiva del reproductor YTMA">
+          <div class="phone-frame" aria-label="Vista previa interactiva del reproductor OSMA">
             <div class="phone-screen">
               <div class="phone-notch" aria-hidden="true"></div>
               <div class="phone-topbar">
@@ -112,7 +112,7 @@
 
               <div id="preview-cover" class="cover-art is-pulsing">
                 <div class="cover-overlay-badge">
-                  <strong>YTMA Engine</strong>
+                  <strong>OSMA Engine</strong>
                   <div id="preview-eq-bars" class="eq-bars" aria-hidden="true">
                     <span></span><span></span><span></span><span></span><span></span>
                   </div>
@@ -157,7 +157,7 @@
       </div>
     </section>
 
-    <section class="metrics-section" aria-label="Cifras clave de YTMA">
+    <section class="metrics-section" aria-label="Cifras clave de OSMA">
       <div class="container metrics-grid">
         <div class="metric-card reveal">
           <div class="metric-value">0 ms</div>
@@ -307,7 +307,7 @@
             metadatos y transcodificación corre en código nativo.
           </p>
 
-          <div class="arch-flow" role="list" aria-label="Flujo de arquitectura de YTMA">
+          <div class="arch-flow" role="list" aria-label="Flujo de arquitectura de OSMA">
             <div class="arch-node" role="listitem">
               <span class="arch-node-label">Presentación</span>
               <h4>Compose Material 3</h4>
@@ -420,8 +420,8 @@
       <div class="footer-grid">
         <div>
           <a class="brand" href="index.html">
-            <img class="brand-mark" src="assets/favicon.svg" alt="Logo YTMA" width="32" height="32" />
-            <span>YTMA</span>
+            <img class="brand-mark" src="assets/favicon.svg" alt="Logo OSMA" width="32" height="32" />
+            <span>OSMA</span>
           </a>
           <p class="footer-desc">
             Cliente nativo de YouTube Music para Android escrito en Rust + Jetpack Compose.
@@ -451,15 +451,15 @@
         <div class="footer-col">
           <h4>Proyecto</h4>
           <ul>
-            <li><a href="https://github.com/Angel-Gil/YTMA" target="_blank" rel="noopener noreferrer">Repositorio GitHub</a></li>
-            <li><a href="https://github.com/Angel-Gil/YTMA/releases" target="_blank" rel="noopener noreferrer">Releases APK</a></li>
+            <li><a href="https://github.com/Angel-Gil/OSMA" target="_blank" rel="noopener noreferrer">Repositorio GitHub</a></li>
+            <li><a href="https://github.com/Angel-Gil/OSMA/releases" target="_blank" rel="noopener noreferrer">Releases APK</a></li>
             <li><a href="https://github.com/grapedjuice/ytm-rs" target="_blank" rel="noopener noreferrer">Inspiración: ytm-rs</a></li>
           </ul>
         </div>
       </div>
 
       <div class="footer-bottom">
-        <span>YTMA · Licencia GPL-3.0-only</span>
+        <span>OSMA · Licencia GPL-3.0-only</span>
         <span>Sitio estático optimizado para Firebase Hosting</span>
       </div>
     </div>

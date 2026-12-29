@@ -1,16 +1,16 @@
 (function () {
   "use strict";
 
-  window.YTMA = window.YTMA || {};
+  window.OSMA = window.OSMA || {};
 
-  // Contenido estructurado y amigable de toda la documentación de YTMA
-  window.YTMA.DOCS_DATA = [
+  // Contenido estructurado y amigable de toda la documentación de OSMA
+  window.OSMA.DOCS_DATA = [
     {
       id: "introduccion",
       group: "Inicio Rápido",
       icon: "✦",
-      title: "Introducción a YTMA",
-      lead: "YTMA es un cliente nativo de YouTube Music para Android (arm64-v8a) con motor puro en Rust, interfaz Material 3 en Jetpack Compose y reproducción continua sin el corte de 30 segundos.",
+      title: "Introducción a OSMA",
+      lead: "OSMA es un cliente nativo de YouTube Music para Android (arm64-v8a) con motor puro en Rust, interfaz Material 3 en Jetpack Compose y reproducción continua sin el corte de 30 segundos.",
       blocks: [
         {
           type: "callout",
@@ -67,7 +67,7 @@
       group: "Inicio Rápido",
       icon: "↓",
       title: "Instalación y Actualizaciones",
-      lead: "Cómo instalar YTMA por primera vez, actualizar sin perder tus listas locales y aprovechar el gestor integrado contra GitHub Releases.",
+      lead: "Cómo instalar OSMA por primera vez, actualizar sin perder tus listas locales y aprovechar el gestor integrado contra GitHub Releases.",
       blocks: [
         {
           type: "heading",
@@ -77,7 +77,7 @@
         {
           type: "steps",
           items: [
-            "Abre la sección Releases en github.com/Angel-Gil/YTMA/releases y selecciona la versión más reciente (por ejemplo v0.2.0).",
+            "Abre la sección Releases en github.com/Angel-Gil/OSMA/releases y selecciona la versión más reciente (por ejemplo v0.2.0).",
             "Descarga el archivo app-release.apk (compilado y firmado para arm64-v8a).",
             "Ábrelo en tu teléfono, habilita la instalación desde fuentes desconocidas si Android lo solicita y confirma."
           ]
@@ -101,7 +101,7 @@
         },
         {
           type: "paragraph",
-          text: "Cada vez que abres YTMA desde cero, AppUpdateManager consulta la API pública de GitHub Releases del repositorio Angel-Gil/YTMA y compara versiones SemVer (admite tanto tags 0.2.5 como v0.2.5)."
+          text: "Cada vez que abres OSMA desde cero, AppUpdateManager consulta la API pública de GitHub Releases del repositorio Angel-Gil/OSMA y compara versiones SemVer (admite tanto tags 0.2.5 como v0.2.5)."
         },
         {
           type: "list",
@@ -131,7 +131,7 @@
             "Crossfade ping-pong A/B (0 ms): dos instancias de ExoPlayer ejecutan una rampa de potencia constante (cos/sin) e intercambian la sesión activa sin re-buffering ni reinicios a 0:00.",
             "Reproducción Gapless: transiciones continuas entre pistas de un mismo álbum o concierto en vivo.",
             "Micro-fade de 120 ms: suaviza cada pausa y reanudación para eliminar chasquidos secos.",
-            "Autoplay infinito: cuando termina tu cola, YTMA continúa sugiriendo música relacionada automáticamente.",
+            "Autoplay infinito: cuando termina tu cola, OSMA continúa sugiriendo música relacionada automáticamente.",
             "Recuperación silenciosa: si se pierde la red momentáneamente y regresa, el reproductor reintenta la pista sin bloquearte.",
             "Restauración de sesión: al reabrir la app, LastSessionStore recupera la última cola y posición exacta."
           ]
@@ -212,8 +212,8 @@
           headers: ["Prioridad de destino", "Ubicación en Android"],
           rows: [
             ["Carpeta personalizada", "Seleccionada por el usuario mediante SAF (Storage Access Framework)."],
-            ["Predeterminada 1", "Música/YTMA/ (vía MediaStore)."],
-            ["Respaldo automático 2", "Descargas/YTMA/ si el fabricante restringe Música/."],
+            ["Predeterminada 1", "Música/OSMA/ (vía MediaStore)."],
+            ["Respaldo automático 2", "Descargas/OSMA/ si el fabricante restringe Música/."],
             ["Respaldo automático 3", "Almacenamiento interno propio de la app."]
           ]
         },
@@ -224,7 +224,7 @@
         },
         {
           type: "paragraph",
-          text: "DeviceAudioScanner indexa automáticamente los archivos de audio ya guardados en tu teléfono mediante MediaStore.Audio para que puedas reproducirlos junto a tu biblioteca de YTMA."
+          text: "DeviceAudioScanner indexa automáticamente los archivos de audio ya guardados en tu teléfono mediante MediaStore.Audio para que puedas reproducirlos junto a tu biblioteca de OSMA."
         }
       ]
     },
@@ -242,7 +242,7 @@
         },
         {
           type: "paragraph",
-          text: "YTMA prioriza sincronización por sílaba, luego por palabra, por verso y finalmente texto plano. Por decisión de diseño y calidad, NetEase Cloud Music permanece desactivado en todos los modos."
+          text: "OSMA prioriza sincronización por sílaba, luego por palabra, por verso y finalmente texto plano. Por decisión de diseño y calidad, NetEase Cloud Music permanece desactivado en todos los modos."
         },
         {
           type: "table",
@@ -259,7 +259,7 @@
           items: [
             "Desplazamiento fluido a 120 Hz mediante withFrameNanos estilo karaoke.",
             "Menú desplegable de sincronización (-5 s a +5 s) para corregir letras adelantadas o atrasadas y ver cuántos segundos se añadieron o quitaron.",
-            "Tarjeta PNG compartible generada dinámicamente con portada redondeada, tipografía auto-escalable y pie YTMA limpio."
+            "Tarjeta PNG compartible generada dinámicamente con portada redondeada, tipografía auto-escalable y pie OSMA limpio."
           ]
         },
         {
@@ -269,13 +269,13 @@
         },
         {
           type: "paragraph",
-          text: "En la barra superior del reproductor hay un botón Compartir independiente con dos opciones: el enlace original de YouTube Music y un enlace HTTPS clicable que abre la canción directamente en YTMA."
+          text: "En la barra superior del reproductor hay un botón Compartir independiente con dos opciones: el enlace original de YouTube Music y un enlace HTTPS clicable que abre la canción directamente en OSMA."
         },
         {
           type: "code",
           lang: "url",
           label: "Formato de enlace clicable para WhatsApp",
-          code: "https://angel-gil.github.io/YTMA/?v=<videoId>"
+          code: "https://angel-gil.github.io/OSMA/?v=<videoId>"
         },
         {
           type: "heading",
@@ -361,7 +361,7 @@
           rows: [
             ["SponsorBlock anónimo", "Salta introducciones o segmentos no musicales usando únicamente prefijos hash SHA-256."],
             ["Android Auto", "PlaybackService implementa MediaLibraryService para explorar y controlar tu música desde el vehículo."],
-            ["Widget de inicio", "YtmaWidgetProvider muestra portada, pista y controles rápidos en el escritorio."],
+            ["Widget de inicio", "OsmaWidgetProvider muestra portada, pista y controles rápidos en el escritorio."],
             ["Reanudación Bluetooth", "BluetoothResumeReceiver permite reanudar opcionalmente al conectar audífonos o el estéreo del auto."]
           ]
         }
@@ -409,7 +409,7 @@
       group: "Arquitectura Técnica",
       icon: "⚡",
       title: "Motor Anti-Corte de 30 s",
-      lead: "Cómo YTMA resuelve el bloqueo de 1 MiB (HTTP 403) en googlevideo.com que interrumpe a la mayoría de clientes alternativos hacia los 28–30 segundos.",
+      lead: "Cómo OSMA resuelve el bloqueo de 1 MiB (HTTP 403) en googlevideo.com que interrumpe a la mayoría de clientes alternativos hacia los 28–30 segundos.",
       blocks: [
         {
           type: "heading",
@@ -448,28 +448,28 @@
       group: "Arquitectura Técnica",
       icon: "⊞",
       title: "Mapa de Estado (Providers & Stores)",
-      lead: "Referencia rápida y filtrable de los 16 ViewModels, gestores y servicios principales documentados en YTMA.",
+      lead: "Referencia rápida y filtrable de los 16 ViewModels, gestores y servicios principales documentados en OSMA.",
       blocks: [
         {
           type: "state-table",
           headers: ["Provider / Store", "Estado expuesto", "Servicios que consume", "Vistas que lo usan"],
           rows: [
-            ["HomeViewModel", "StateFlow<HomeUiState> (chips, shelves, carga, error)", "MusicRepository.getHomeFeed", "YtmaRootScreen, HomeScreen"],
-            ["SearchViewModel", "StateFlow<SearchUiState> (query, filtro, sugerencias, recientes, resultados)", "MusicRepository, SecureSessionStore", "YtmaRootScreen, SearchScreen"],
-            ["CollectionViewModel", "StateFlow<CollectionUiState> (álbum/playlist remota o local, carga, error)", "MusicRepository.getCollection / getLocalPlaylist", "YtmaRootScreen, CollectionScreen"],
-            ["ArtistViewModel", "StateFlow<ArtistUiState> (cabecera, top canciones, álbumes, sencillos, radio)", "MusicRepository.getArtistDetail", "YtmaRootScreen, ArtistScreen"],
-            ["LibraryViewModel", "StateFlow<LibraryUiState> (favoritos, listas, dispositivo, recap, respaldo, preferencias)", "MusicRepository, SecureSessionStore, AudioOfflineStore, DeviceAudioScanner", "YtmaRootScreen, LibraryScreen, AccountSettingsSheet, RecapSheet"],
-            ["PlayerViewModel", "StateFlow<PlaybackState> (cola, Gapless, Crossfade, velocidad/tono, silencios, offline)", "QueuePlaybackManager", "YtmaRootScreen, MiniPlayerBar, NowPlayingScreen, QueueBottomSheet, AudioTuningSheet"],
-            ["QueuePlaybackManager", "MutableStateFlow<PlaybackState> + Gapless/Crossfade/failover/sesión", "MusicRepository, AudioOfflineStore, LastSessionStore, NetworkMonitor, AudioEqualizerController, YtmaWidgetProvider", "PlayerViewModel, PlaybackService, QueuePreloader, PlaybackExtrasCoordinator"],
+            ["HomeViewModel", "StateFlow<HomeUiState> (chips, shelves, carga, error)", "MusicRepository.getHomeFeed", "OsmaRootScreen, HomeScreen"],
+            ["SearchViewModel", "StateFlow<SearchUiState> (query, filtro, sugerencias, recientes, resultados)", "MusicRepository, SecureSessionStore", "OsmaRootScreen, SearchScreen"],
+            ["CollectionViewModel", "StateFlow<CollectionUiState> (álbum/playlist remota o local, carga, error)", "MusicRepository.getCollection / getLocalPlaylist", "OsmaRootScreen, CollectionScreen"],
+            ["ArtistViewModel", "StateFlow<ArtistUiState> (cabecera, top canciones, álbumes, sencillos, radio)", "MusicRepository.getArtistDetail", "OsmaRootScreen, ArtistScreen"],
+            ["LibraryViewModel", "StateFlow<LibraryUiState> (favoritos, listas, dispositivo, recap, respaldo, preferencias)", "MusicRepository, SecureSessionStore, AudioOfflineStore, DeviceAudioScanner", "OsmaRootScreen, LibraryScreen, AccountSettingsSheet, RecapSheet"],
+            ["PlayerViewModel", "StateFlow<PlaybackState> (cola, Gapless, Crossfade, velocidad/tono, silencios, offline)", "QueuePlaybackManager", "OsmaRootScreen, MiniPlayerBar, NowPlayingScreen, QueueBottomSheet, AudioTuningSheet"],
+            ["QueuePlaybackManager", "MutableStateFlow<PlaybackState> + Gapless/Crossfade/failover/sesión", "MusicRepository, AudioOfflineStore, LastSessionStore, NetworkMonitor, AudioEqualizerController, OsmaWidgetProvider", "PlayerViewModel, PlaybackService, QueuePreloader, PlaybackExtrasCoordinator"],
             ["AudioOfflineStore", "StateFlow<List<DownloadedTrack>>, activeProgress, preloadedIds", "MusicRepository, StreamFileDownloader, DeviceAudioScanner, NetworkMonitor", "LibraryViewModel, QueuePlaybackManager, QueuePreloader"],
-            ["QueuePreloader", "Pre-descarga temporal LRU actual + 4 pistas (respeta Solo Wi-Fi)", "QueuePlaybackManager, AudioOfflineStore, NetworkMonitor, SecureSessionStore", "AppContainer, YtmaRootScreen"],
+            ["QueuePreloader", "Pre-descarga temporal LRU actual + 4 pistas (respeta Solo Wi-Fi)", "QueuePlaybackManager, AudioOfflineStore, NetworkMonitor, SecureSessionStore", "AppContainer, OsmaRootScreen"],
             ["NetworkMonitor", "StateFlow<Boolean> (isOnline, isWifiConnected)", "ConnectivityManager", "QueuePlaybackManager, QueuePreloader, AudioOfflineStore"],
             ["AudioEqualizerController", "StateFlow<EqualizerUiState> (bandas, preset, graves, Virtualizer 3D, ruta activa, normalización)", "Equalizer, BassBoost, Virtualizer, LoudnessEnhancer, AudioDeviceCallback, SecureSessionStore", "PlaybackService, QueuePlaybackManager, EqualizerBottomSheet"],
             ["AudioBeatMonitor", "StateFlow<Float> (bassEnergy), StateFlow<List<Float>> (waveBands 16 barras)", "BeatAnalyzerAudioProcessor (PCM16 en PlaybackService)", "NowPlayingScreen, SwipeableCoverPager, AuroraBackdrop, AudioWaveVisualizer"],
-            ["DisplayRefreshRateController", "Modo de pantalla (AUTO / MAX_HIGH 90-144 Hz / BATTERY_60)", "WindowManager / Display.supportedModes", "YtmaRootScreen, OledSaverOverlay"],
-            ["AppUpdateManager", "StateFlow<AppUpdateInfo?>, checkStatusMessage", "GitHub Releases API (Angel-Gil/YTMA), NotificationManagerCompat", "AppContainer, YtmaRootScreen, UpdateAvailableDialog, AccountSettingsSheet"],
-            ["PlaybackExtrasCoordinator", "StateFlow<PlaybackExtrasState> (letras + offset, SponsorBlock, Favoritos, avisos)", "MusicRepository, SecureSessionStore, QueuePlaybackManager", "YtmaRootScreen, NowPlayingScreen, KaraokeLyricsView"],
-            ["PlaybackService", "MediaLibraryService (Android Auto + BluetoothResumeReceiver)", "QueuePlaybackManager, AudioEqualizerController, MusicRepository", "Sistema Android, Android Auto, YtmaWidgetProvider"]
+            ["DisplayRefreshRateController", "Modo de pantalla (AUTO / MAX_HIGH 90-144 Hz / BATTERY_60)", "WindowManager / Display.supportedModes", "OsmaRootScreen, OledSaverOverlay"],
+            ["AppUpdateManager", "StateFlow<AppUpdateInfo?>, checkStatusMessage", "GitHub Releases API (Angel-Gil/OSMA), NotificationManagerCompat", "AppContainer, OsmaRootScreen, UpdateAvailableDialog, AccountSettingsSheet"],
+            ["PlaybackExtrasCoordinator", "StateFlow<PlaybackExtrasState> (letras + offset, SponsorBlock, Favoritos, avisos)", "MusicRepository, SecureSessionStore, QueuePlaybackManager", "OsmaRootScreen, NowPlayingScreen, KaraokeLyricsView"],
+            ["PlaybackService", "MediaLibraryService (Android Auto + BluetoothResumeReceiver)", "QueuePlaybackManager, AudioEqualizerController, MusicRepository", "Sistema Android, Android Auto, OsmaWidgetProvider"]
           ]
         }
       ]
@@ -519,7 +519,7 @@
           type: "code",
           lang: "properties",
           label: "android/keystore.properties (no versionar)",
-          code: "storeFile=ytma-release.jks\nstorePassword=TU_PASSWORD\nkeyAlias=ytma_release\nkeyPassword=TU_PASSWORD"
+          code: "storeFile=osma-release.jks\nstorePassword=TU_PASSWORD\nkeyAlias=osma_release\nkeyPassword=TU_PASSWORD"
         },
         {
           type: "callout",
@@ -582,7 +582,7 @@
       group: "Historial de Versiones",
       icon: "⏱",
       title: "Registro de Cambios",
-      lead: "Evolución completa de YTMA desde el primer corte nativo en Rust hasta la experiencia 120 Hz con Beat Pulse y esta web de documentación.",
+      lead: "Evolución completa de OSMA desde el primer corte nativo en Rust hasta la experiencia 120 Hz con Beat Pulse y esta web de documentación.",
       blocks: [
         {
           type: "timeline",
@@ -603,7 +603,7 @@
               version: "v0.1.x",
               date: "2026-12-25",
               title: "Enlaces compartibles clicables en WhatsApp",
-              text: "Botón Compartir independiente en la barra superior con enlace original de YouTube Music y enlace HTTPS https://angel-gil.github.io/YTMA/?v=<videoId> compatible con el intent-filter de la app."
+              text: "Botón Compartir independiente en la barra superior con enlace original de YouTube Music y enlace HTTPS https://angel-gil.github.io/OSMA/?v=<videoId> compatible con el intent-filter de la app."
             },
             {
               version: "v0.1.x",
@@ -621,7 +621,7 @@
               version: "v0.1.0",
               date: "2026-12-24",
               title: "Gestor de actualizaciones GitHub, fix de descargas y README",
-              text: "Cascada MediaStore (Música/YTMA → Descargas/YTMA → almacenamiento interno), AppUpdateManager contra Releases de Angel-Gil/YTMA y documentación inicial para GitHub."
+              text: "Cascada MediaStore (Música/OSMA → Descargas/OSMA → almacenamiento interno), AppUpdateManager contra Releases de Angel-Gil/OSMA y documentación inicial para GitHub."
             },
             {
               version: "v0.1.0-beta",

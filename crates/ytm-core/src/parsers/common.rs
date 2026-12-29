@@ -137,3 +137,96 @@ pub fn parse_link_run(run: &Value) -> Option<EntityLink> {
         browse_id: extract_navigation_browse_id(run),
     })
 }
+
+const VIDEO_TITLE_MARKERS: &[&str] = &[
+    "official video",
+    "official music video",
+    "music video",
+    "video oficial",
+    "lyric video",
+    "en vivo",
+    "live at",
+    "live from",
+    "live performance",
+];
+
+fn music_video_type_from_endpoint(endpoint: &Value) -> Option<&str> {
+    endpoint["watchEndpoint"]["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]
+        ["musicVideoType"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+}
+
+/// Extrae `musicVideoType` de los endpoints de InnerTube disponibles en el renderer.
+pub fn extract_music_video_type(item: &Value) -> Option<&str> {
+    music_video_type_from_endpoint(&item["navigationEndpoint"])
+        .or_else(|| {
+            music_video_type_from_endpoint(
+                &item["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
+                    ["musicPlayButtonRenderer"]["playNavigationEndpoint"],
+            )
+        })
+        .or_else(|| {
+            music_video_type_from_endpoint(
+                &item["flexColumns"][0]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
+                    [0]["navigationEndpoint"],
+            )
+        })
+        .or_else(|| music_video_type_from_endpoint(&item["title"]["runs"][0]["navigationEndpoint"]))
+        .or_else(|| music_video_type_from_endpoint(&item["buttons"][0]["buttonRenderer"]["command"]))
+        .or_else(|| {
+            as_slice(&item["menu"]["menuRenderer"]["items"])
+                .iter()
+                .find_map(|entry| {
+                    music_video_type_from_endpoint(
+                        &entry["menuNavigationItemRenderer"]["navigationEndpoint"],
+                    )
+                })
+        })
+}
+
+/// Determina si una pista corresponde a un Art Track / Topic oficial (`MUSIC_VIDEO_TYPE_ATV`).
+pub fn infer_is_topic_audio(
+    music_video_type: Option<&str>,
+    title: &str,
+    artists: &[EntityLink],
+    album: Option<&EntityLink>,
+    thumbnails: &[Thumbnail],
+) -> bool {
+    match music_video_type {
+        Some("MUSIC_VIDEO_TYPE_ATV") => return true,
+        Some(
+            "MUSIC_VIDEO_TYPE_OMV"
+            | "MUSIC_VIDEO_TYPE_UGC"
+            | "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+            | "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC",
+        ) => return false,
+        _ => {}
+    }
+
+    let lower_title = title.to_lowercase();
+    if VIDEO_TITLE_MARKERS
+        .iter()
+        .any(|marker| lower_title.contains(marker))
+    {
+        return false;
+    }
+
+    if artists
+        .iter()
+        .any(|artist| artist.name.trim().to_ascii_lowercase().ends_with(" - topic"))
+    {
+        return true;
+    }
+    if album
+        .and_then(|item| item.browse_id.as_deref())
+        .is_some_and(|id| id.starts_with("MPREb_"))
+    {
+        return true;
+    }
+    thumbnails.iter().any(|thumb| {
+        thumb.width > 0
+            && thumb.width == thumb.height
+            && thumb.url.contains("lh3.googleusercontent.com")
+    })
+}

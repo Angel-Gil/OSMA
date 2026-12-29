@@ -123,13 +123,23 @@ fn parse_top_card_track(card: &Value) -> Option<crate::models::TrackItem> {
         }]
     };
 
+    let thumbnails = crate::parsers::common::extract_thumbnails(&card["thumbnail"]);
+    let is_topic_audio = crate::parsers::common::infer_is_topic_audio(
+        crate::parsers::common::extract_music_video_type(card),
+        &title,
+        &artists,
+        None,
+        &thumbnails,
+    );
+
     Some(crate::models::TrackItem {
         video_id,
         title,
         artists,
         album: None,
         duration_seconds: None,
-        thumbnails: crate::parsers::common::extract_thumbnails(&card["thumbnail"]),
+        thumbnails,
         is_explicit: false,
+        is_topic_audio,
     })
 }

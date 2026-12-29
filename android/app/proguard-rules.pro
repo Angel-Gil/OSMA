@@ -3,7 +3,7 @@
 -keepclassmembers class * extends com.sun.jna.** { *; }
 -keep class uniffi.** { *; }
 -keepclassmembers class uniffi.** { *; }
--keep class com.ytma.app.widget.** { *; }
+-keep class com.osma.app.widget.** { *; }
 
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 

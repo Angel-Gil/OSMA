@@ -78,6 +78,10 @@ impl WebRemixClient {
             .unwrap_or(false)
     }
 
+    pub fn auth_session(&self) -> Option<AuthSession> {
+        self.session.read().ok().and_then(|guard| guard.clone())
+    }
+
     pub fn set_locale(&self, locale: ContentLocale) {
         if let Ok(mut guard) = self.locale.write() {
             *guard = locale;

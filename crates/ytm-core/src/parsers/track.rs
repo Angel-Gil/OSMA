@@ -4,9 +4,10 @@ use serde_json::Value;
 
 use crate::models::{CollectionKind, CollectionSummary, EntityLink, TrackItem};
 use crate::parsers::common::{
-    as_slice, classify_collection_kind, extract_flex_column_runs, extract_navigation_browse_id,
-    extract_playlist_id, extract_thumbnails, extract_video_id, has_explicit_badge,
-    is_separator_run, parse_duration_label, parse_link_run, text_from_runs,
+    as_slice, classify_collection_kind, extract_flex_column_runs, extract_music_video_type,
+    extract_navigation_browse_id, extract_playlist_id, extract_thumbnails, extract_video_id,
+    has_explicit_badge, infer_is_topic_audio, is_separator_run, parse_duration_label,
+    parse_link_run, text_from_runs,
 };
 
 /// Convierte un `musicResponsiveListItemRenderer` en `TrackItem` cuando tiene `videoId`.
@@ -26,14 +27,24 @@ pub fn parse_responsive_track(item: &Value) -> Option<TrackItem> {
         .and_then(|col| text_from_runs(&col["musicResponsiveListItemFixedColumnRenderer"]["text"]))
         .and_then(|label| parse_duration_label(&label));
 
+    let thumbnails = extract_thumbnails(&item["thumbnail"]);
+    let is_topic_audio = infer_is_topic_audio(
+        extract_music_video_type(item),
+        &title,
+        &artists,
+        album.as_ref(),
+        &thumbnails,
+    );
+
     Some(TrackItem {
         video_id,
         title,
         artists,
         album,
         duration_seconds: fixed_duration.or(duration_seconds),
-        thumbnails: extract_thumbnails(&item["thumbnail"]),
+        thumbnails,
         is_explicit: has_explicit_badge(item),
+        is_topic_audio,
     })
 }
 
@@ -83,6 +94,13 @@ pub fn parse_two_row_item(item: &Value) -> Option<ParsedTwoRowItem> {
 
     let video_id = video_id?;
     let (artists, album, duration_seconds) = parse_metadata_runs(as_slice(&item["subtitle"]["runs"]));
+    let is_topic_audio = infer_is_topic_audio(
+        extract_music_video_type(item),
+        &title,
+        &artists,
+        album.as_ref(),
+        &thumbnails,
+    );
     Some(ParsedTwoRowItem::Track(TrackItem {
         video_id,
         title,
@@ -91,6 +109,7 @@ pub fn parse_two_row_item(item: &Value) -> Option<ParsedTwoRowItem> {
         duration_seconds,
         thumbnails,
         is_explicit: has_explicit_badge(item),
+        is_topic_audio,
     }))
 }
 
@@ -126,14 +145,24 @@ pub fn parse_panel_video_track(item: &Value) -> Option<TrackItem> {
         artists
     };
 
+    let thumbnails = extract_thumbnails(&item["thumbnail"]);
+    let is_topic_audio = infer_is_topic_audio(
+        extract_music_video_type(item),
+        &title,
+        &fallback_artists,
+        album.as_ref(),
+        &thumbnails,
+    );
+
     Some(TrackItem {
         video_id,
         title,
         artists: fallback_artists,
         album,
         duration_seconds,
-        thumbnails: extract_thumbnails(&item["thumbnail"]),
+        thumbnails,
         is_explicit: has_explicit_badge(item),
+        is_topic_audio,
     })
 }
 

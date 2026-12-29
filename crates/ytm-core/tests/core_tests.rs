@@ -257,7 +257,7 @@ fn auth_session_generates_sapisidhash_header() {
 
 #[test]
 fn history_store_deduplicates_and_keeps_latest_first() {
-    let temp_dir = std::env::temp_dir().join("ytma_history_test");
+    let temp_dir = std::env::temp_dir().join("osma_history_test");
     let store = HistoryStore::new(Some(&temp_dir));
     store.clear();
 
@@ -269,6 +269,7 @@ fn history_store_deduplicates_and_keeps_latest_first() {
         duration_seconds: Some(180),
         thumbnails: Vec::new(),
         is_explicit: false,
+        is_topic_audio: false,
     };
 
     store.record(make_track("a"));
@@ -285,7 +286,7 @@ fn history_store_deduplicates_and_keeps_latest_first() {
 
 #[test]
 fn local_library_persists_likes_and_playlists() {
-    let temp_dir = std::env::temp_dir().join("ytma_local_library_test");
+    let temp_dir = std::env::temp_dir().join("osma_local_library_test");
     let _ = std::fs::remove_dir_all(&temp_dir);
     let make_track = |id: &str| TrackItem {
         video_id: id.to_owned(),
@@ -295,6 +296,7 @@ fn local_library_persists_likes_and_playlists() {
         duration_seconds: Some(200),
         thumbnails: Vec::new(),
         is_explicit: false,
+        is_topic_audio: false,
     };
 
     let store = LocalLibraryStore::new(Some(&temp_dir));
@@ -340,12 +342,12 @@ fn download_filename_and_lofty_opus_tagging_work() {
     ];
     let mut opus_tags = b"OpusTags".to_vec();
     opus_tags.extend_from_slice(&4u32.to_le_bytes());
-    opus_tags.extend_from_slice(b"ytma");
+    opus_tags.extend_from_slice(b"osma");
     opus_tags.extend_from_slice(&0u32.to_le_bytes());
     push_ogg_page(&mut ogg, 0x02, 0, 1, 0, &opus_head);
     push_ogg_page(&mut ogg, 0x04, 0, 1, 1, &opus_tags);
 
-    let temp_path = std::env::temp_dir().join("ytma_lofty_test.opus");
+    let temp_path = std::env::temp_dir().join("osma_lofty_test.opus");
     std::fs::write(&temp_path, &ogg).expect("escribir opus de prueba");
 
     let meta = EnrichedTrackMetadata {
@@ -385,8 +387,8 @@ fn shine_mp3_encoding_and_id3_tagging_work() {
     use lofty::tag::Accessor;
     use ytm_core::mp3_transcoder::encode_pcm_s16le_file_to_mp3;
 
-    let pcm_path = std::env::temp_dir().join("ytma_shine_test.pcm");
-    let mp3_path = std::env::temp_dir().join("ytma_shine_test.mp3");
+    let pcm_path = std::env::temp_dir().join("osma_shine_test.pcm");
+    let mp3_path = std::env::temp_dir().join("osma_shine_test.mp3");
     let sample_rate = 44_100u32;
     let mut pcm_bytes = Vec::with_capacity((sample_rate as usize) * 4);
     for idx in 0..sample_rate {
@@ -580,8 +582,8 @@ fn artist_parser_recap_and_backup_roundtrip_work() {
     assert_eq!(artist.radio_playlist_id.as_deref(), Some("RDAMART1"));
     assert_eq!(artist.top_songs.len(), 1);
 
-    let dir_a = std::env::temp_dir().join("ytma_backup_a");
-    let dir_b = std::env::temp_dir().join("ytma_backup_b");
+    let dir_a = std::env::temp_dir().join("osma_backup_a");
+    let dir_b = std::env::temp_dir().join("osma_backup_b");
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
 
@@ -594,6 +596,7 @@ fn artist_parser_recap_and_backup_roundtrip_work() {
         duration_seconds: Some(240),
         thumbnails: Vec::new(),
         is_explicit: false,
+        is_topic_audio: false,
     };
     eng_a.toggle_local_like(sample_track.clone());
     let pl = eng_a.create_local_playlist("Viaje").unwrap();
@@ -686,4 +689,273 @@ async fn live_home_and_search_and_optional_stream() {
         }
         Err(other) => panic!("resolve_stream fallo inesperadamente: {other}"),
     }
+}
+
+#[test]
+fn youtube_web_parsers_extract_feed_search_and_related() {
+    use ytm_core::youtube_web::{
+        parse_youtube_feed_json, parse_youtube_related_json, parse_youtube_search_json,
+    };
+
+    let sample = json!({
+        "header": {
+            "feedFilterChipBarRenderer": {
+                "contents": [{
+                    "chipCloudChipRenderer": {
+                        "text": { "runs": [{ "text": "Música" }] },
+                        "navigationEndpoint": {
+                            "continuationCommand": { "token": "chip_music_tok" }
+                        }
+                    }
+                }]
+            }
+        },
+        "contents": [{
+            "videoRenderer": {
+                "videoId": "abcDEF12345",
+                "title": { "runs": [{ "text": "Video de prueba" }] },
+                "ownerText": { "runs": [{ "text": "Canal Demo", "navigationEndpoint": { "browseEndpoint": { "browseId": "UC123" } } }] },
+                "shortViewCountText": { "simpleText": "1,2 M vistas" },
+                "publishedTimeText": { "simpleText": "hace 2 días" },
+                "lengthText": { "simpleText": "12:34" },
+                "thumbnail": { "thumbnails": [{ "url": "//i.ytimg.com/vi/abcDEF12345/hqdefault.jpg", "width": 480, "height": 360 }] }
+            }
+        }, {
+            "compactVideoRenderer": {
+                "videoId": "xyzXYZ98765",
+                "title": { "simpleText": "Relacionado 1" },
+                "shortBylineText": { "runs": [{ "text": "Otro Canal" }] },
+                "lengthText": { "simpleText": "4:05" }
+            }
+        }]
+    });
+
+    let feed = parse_youtube_feed_json(&sample);
+    assert_eq!(feed.chips.len(), 1);
+    assert_eq!(feed.chips[0].title, "Música");
+    assert_eq!(feed.videos.len(), 2);
+    assert_eq!(feed.videos[0].video_id, "abcDEF12345");
+    assert_eq!(feed.videos[0].channel_name, "Canal Demo");
+    assert_eq!(feed.videos[0].duration_seconds, Some(754));
+    assert!(feed.videos[0].thumbnails[0].url.starts_with("https://"));
+
+    let search = parse_youtube_search_json(&sample);
+    assert_eq!(search.len(), 2);
+
+    let related = parse_youtube_related_json(&sample, "abcDEF12345");
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0].video_id, "xyzXYZ98765");
+}
+
+#[test]
+fn video_stream_extractors_select_hls_and_adaptive_mp4_respecting_max_height() {
+    use ytm_core::constants::VISIONOS_PROFILE;
+    use ytm_core::player_clients::{extract_adaptive_mp4_video, extract_hls_master_video};
+
+    let player_json = json!({
+        "videoDetails": { "lengthSeconds": "180" },
+        "streamingData": {
+            "hlsManifestUrl": "https://manifest.googlevideo.com/api/manifest/hls_variant/master.m3u8",
+            "adaptiveFormats": [
+                { "itag": 134, "url": "https://video.example/360.mp4", "mimeType": "video/mp4; codecs=\"avc1.4d401e\"", "width": 640, "height": 360, "contentLength": "1000" },
+                { "itag": 136, "url": "https://video.example/720.mp4", "mimeType": "video/mp4; codecs=\"avc1.4d401f\"", "width": 1280, "height": 720, "contentLength": "2000" },
+                { "itag": 137, "url": "https://video.example/1080.mp4", "mimeType": "video/mp4; codecs=\"avc1.640028\"", "width": 1920, "height": 1080, "contentLength": "4000" },
+                { "itag": 140, "url": "https://audio.example/140.m4a", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "contentLength": "500", "approxDurationMs": "180000" }
+            ]
+        }
+    });
+
+    let hls = extract_hls_master_video(&player_json, "vid1", &VISIONOS_PROFILE).expect("hls ok");
+    assert!(hls.is_hls);
+    assert_eq!(hls.duration_ms, 180_000);
+
+    let mp4_720 = extract_adaptive_mp4_video(&player_json, "vid1", &VISIONOS_PROFILE, 720)
+        .expect("mp4 720 ok");
+    assert_eq!(mp4_720.height, 720);
+    assert_eq!(mp4_720.audio_url.as_deref(), Some("https://audio.example/140.m4a"));
+
+    let mp4_1080 = extract_adaptive_mp4_video(&player_json, "vid1", &VISIONOS_PROFILE, 1080)
+        .expect("mp4 1080 ok");
+    assert_eq!(mp4_1080.height, 1080);
+}
+
+#[test]
+fn topic_audio_detection_uses_music_video_type_and_heuristics() {
+    use ytm_core::models::{EntityLink, Thumbnail};
+    use ytm_core::parsers::common::{extract_music_video_type, infer_is_topic_audio};
+
+    let atv_item = json!({
+        "navigationEndpoint": {
+            "watchEndpoint": {
+                "videoId": "atv_1",
+                "watchEndpointMusicSupportedConfigs": {
+                    "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                }
+            }
+        }
+    });
+    let omv_item = json!({
+        "overlay": {
+            "musicItemThumbnailOverlayRenderer": {
+                "content": {
+                    "musicPlayButtonRenderer": {
+                        "playNavigationEndpoint": {
+                            "watchEndpoint": {
+                                "videoId": "omv_1",
+                                "watchEndpointMusicSupportedConfigs": {
+                                    "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    assert_eq!(extract_music_video_type(&atv_item), Some("MUSIC_VIDEO_TYPE_ATV"));
+    assert_eq!(extract_music_video_type(&omv_item), Some("MUSIC_VIDEO_TYPE_OMV"));
+    assert!(infer_is_topic_audio(Some("MUSIC_VIDEO_TYPE_ATV"), "Track (Official Video)", &[], None, &[]));
+    assert!(!infer_is_topic_audio(Some("MUSIC_VIDEO_TYPE_OMV"), "Track", &[], None, &[]));
+    assert!(!infer_is_topic_audio(Some("MUSIC_VIDEO_TYPE_UGC"), "Track", &[], None, &[]));
+
+    let album_ref = EntityLink {
+        name: "Album".to_owned(),
+        browse_id: Some("MPREb_12345".to_owned()),
+    };
+    let topic_artist = vec![EntityLink {
+        name: "Artist - Topic".to_owned(),
+        browse_id: Some("UC_TOPIC".to_owned()),
+    }];
+    let square_thumb = vec![Thumbnail {
+        url: "https://lh3.googleusercontent.com/cover=w544-h544".to_owned(),
+        width: 544,
+        height: 544,
+    }];
+    let wide_thumb = vec![Thumbnail {
+        url: "https://i.ytimg.com/vi/abc/hqdefault.jpg".to_owned(),
+        width: 480,
+        height: 270,
+    }];
+
+    assert!(infer_is_topic_audio(None, "Mi Canción", &[], Some(&album_ref), &[]));
+    assert!(infer_is_topic_audio(None, "Mi Canción", &topic_artist, None, &[]));
+    assert!(infer_is_topic_audio(None, "Mi Canción", &[], None, &square_thumb));
+    assert!(!infer_is_topic_audio(None, "Mi Canción (Official Video)", &topic_artist, Some(&album_ref), &square_thumb));
+    assert!(!infer_is_topic_audio(None, "Mi Canción", &[], None, &wide_thumb));
+}
+
+#[test]
+fn topic_prioritization_deduplicates_and_matches_strictly() {
+    use ytm_core::models::EntityLink;
+    use ytm_core::topic_resolver::{
+        build_topic_search_query, is_strict_topic_match, prioritize_and_deduplicate_tracks,
+    };
+
+    let make = |id: &str, title: &str, artist: &str, duration: Option<u32>, is_topic: bool| TrackItem {
+        video_id: id.to_owned(),
+        title: title.to_owned(),
+        artists: vec![EntityLink { name: artist.to_owned(), browse_id: None }],
+        album: None,
+        duration_seconds: duration,
+        thumbnails: Vec::new(),
+        is_explicit: false,
+        is_topic_audio: is_topic,
+    };
+
+    let ordered = prioritize_and_deduplicate_tracks(vec![
+        make("vid_only", "Solo Video", "Banda X", Some(200), false),
+        make("mv_dup", "Mi Canción (Official Video)", "Artista A", Some(230), false),
+        make("atv_dup", "Mi Canción", "Artista A - Topic", Some(205), true),
+        make("atv_2", "Otra Canción", "Artista B", Some(180), true),
+    ]);
+    let ids: Vec<&str> = ordered.iter().map(|t| t.video_id.as_str()).collect();
+    assert_eq!(ids, vec!["atv_dup", "atv_2", "vid_only"]);
+
+    let source_mv = make("mv_1", "Mi Canción (Official Video)", "Artista A", Some(230), false);
+    let cand_topic = make("atv_1", "Mi Canción", "Artista A", Some(205), true);
+    let cand_remix = make("atv_remix", "Mi Canción (Remix)", "Artista A", Some(205), true);
+    let cand_live = make("atv_live", "Mi Canción (Live)", "Artista A", Some(205), true);
+    let cand_other_artist = make("atv_other", "Mi Canción", "Otro Artista", Some(205), true);
+    let cand_far_duration = make("atv_long", "Mi Canción", "Artista A", Some(320), true);
+
+    assert!(is_strict_topic_match(&source_mv, &cand_topic));
+    assert!(!is_strict_topic_match(&source_mv, &cand_remix));
+    assert!(!is_strict_topic_match(&source_mv, &cand_live));
+    assert!(!is_strict_topic_match(&source_mv, &cand_other_artist));
+    assert!(!is_strict_topic_match(&source_mv, &cand_far_duration));
+    assert_eq!(
+        build_topic_search_query(&source_mv).as_deref(),
+        Some("Mi Canción Artista A")
+    );
+}
+
+#[test]
+fn video_codecs_audio_tracks_captions_and_subtitles_parse_correctly() {
+    use ytm_core::constants::VISIONOS_PROFILE;
+    use ytm_core::models::VideoCodecPreference;
+    use ytm_core::player_clients::{
+        extract_adaptive_video_with_options, extract_available_video_codecs,
+        extract_video_audio_tracks, extract_video_caption_tracks, parse_video_subtitle_cues,
+    };
+
+    let player_json = json!({
+        "streamingData": {
+            "adaptiveFormats": [
+                { "itag": 398, "url": "https://v/av1_720", "mimeType": "video/mp4; codecs=\"av01.0.05M.08\"", "width": 1280, "height": 720 },
+                { "itag": 247, "url": "https://v/vp9_720", "mimeType": "video/webm; codecs=\"vp9\"", "width": 1280, "height": 720 },
+                { "itag": 136, "url": "https://v/avc_720", "mimeType": "video/mp4; codecs=\"avc1.4d401f\"", "width": 1280, "height": 720 },
+                {
+                    "itag": 140, "url": "https://a/en", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "audioTrack": { "id": "en.4", "displayName": "English", "audioIsDefault": true },
+                    "xtags": "Cg0KBWFjb250EghvcmlnaW5hbA"
+                },
+                {
+                    "itag": 140, "url": "https://a/es", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "audioTrack": { "id": "es.3", "displayName": "Español", "audioIsDefault": false }
+                }
+            ]
+        },
+        "captions": {
+            "playerCaptionsTracklistRenderer": {
+                "captionTracks": [
+                    { "baseUrl": "https://cap/es-asr", "languageCode": "es", "name": { "simpleText": "Español (auto)" }, "kind": "asr" },
+                    { "baseUrl": "https://cap/en", "languageCode": "en", "name": { "simpleText": "English" } }
+                ]
+            }
+        }
+    });
+
+    assert_eq!(extract_available_video_codecs(&player_json), vec!["AV1", "VP9", "H.264"]);
+    let audio_tracks = extract_video_audio_tracks(&player_json);
+    assert_eq!(audio_tracks.len(), 2);
+    assert!(audio_tracks[0].is_original);
+    assert_eq!(audio_tracks[0].id, "en.4");
+
+    let captions = extract_video_caption_tracks(&player_json);
+    assert_eq!(captions.len(), 2);
+    assert!(!captions[0].is_auto_generated);
+    assert_eq!(captions[0].language_code, "en");
+
+    let av1 = extract_adaptive_video_with_options(&player_json, "v1", &VISIONOS_PROFILE, 720, VideoCodecPreference::Av1, Some("es.3")).unwrap();
+    assert_eq!(av1.video_codec, "AV1");
+    assert_eq!(av1.audio_url.as_deref(), Some("https://a/es"));
+    assert_eq!(av1.selected_audio_track_id.as_deref(), Some("es.3"));
+
+    let vp9 = extract_adaptive_video_with_options(&player_json, "v1", &VISIONOS_PROFILE, 720, VideoCodecPreference::Vp9, None).unwrap();
+    assert_eq!(vp9.video_codec, "VP9");
+    assert_eq!(vp9.audio_url.as_deref(), Some("https://a/en"));
+
+    let vtt = "WEBVTT\n\n00:00:01.200 --> 00:00:03.500\n<c>Hola &amp; mundo</c>\n\n00:05.000 --> 00:07.250\nSegunda línea";
+    let vtt_cues = parse_video_subtitle_cues(vtt);
+    assert_eq!(vtt_cues.len(), 2);
+    assert_eq!(vtt_cues[0].start_ms, 1200);
+    assert_eq!(vtt_cues[0].text, "Hola & mundo");
+    assert_eq!(vtt_cues[1].start_ms, 5000);
+
+    let xml = r#"<transcript><text start="2.5" dur="1.5">Prueba &quot;XML&quot;</text></transcript>"#;
+    let xml_cues = parse_video_subtitle_cues(xml);
+    assert_eq!(xml_cues.len(), 1);
+    assert_eq!(xml_cues[0].start_ms, 2500);
+    assert_eq!(xml_cues[0].text, "Prueba \"XML\"");
 }

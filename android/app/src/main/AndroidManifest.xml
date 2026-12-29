@@ -10,18 +10,23 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <queries>
+        <package android:name="com.ytma.app" />
+    </queries>
+
     <application
-        android:name=".YtmaApplication"
+        android:name=".OsmaApplication"
         android:allowBackup="false"
         android:icon="@drawable/ic_music_note"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.YTMA"
+        android:theme="@style/Theme.OSMA"
         android:usesCleartextTraffic="false">
 
         <activity
@@ -38,13 +43,13 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="ytma" android:host="track" />
+                <data android:scheme="osma" android:host="track" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="angel-gil.github.io" android:pathPrefix="/YTMA" />
+                <data android:scheme="https" android:host="angel-gil.github.io" android:pathPrefix="/OSMA" />
                 <data android:scheme="https" android:host="music.youtube.com" android:pathPrefix="/watch" />
                 <data android:scheme="https" android:host="www.youtube.com" android:pathPrefix="/watch" />
                 <data android:scheme="https" android:host="youtu.be" />
@@ -95,21 +100,25 @@
         </provider>
 
         <receiver
-            android:name=".widget.YtmaWidgetProvider"
+            android:name=".widget.OsmaWidgetProvider"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.ytma.app.widget.ACTION_TOGGLE" />
-                <action android:name="com.ytma.app.widget.ACTION_PREV" />
-                <action android:name="com.ytma.app.widget.ACTION_NEXT" />
+                <action android:name="com.osma.app.widget.ACTION_TOGGLE" />
+                <action android:name="com.osma.app.widget.ACTION_PREV" />
+                <action android:name="com.osma.app.widget.ACTION_NEXT" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/ytma_widget_info" />
+                android:resource="@xml/osma_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".data.update.UpdateInstallReceiver"
+            android:exported="false" />
+
         <service
-            android:name=".widget.YtmaQuickSettingsTileService"
+            android:name=".widget.OsmaQuickSettingsTileService"
             android:exported="true"
             android:icon="@drawable/ic_music_note"
             android:label="@string/qs_tile_label"

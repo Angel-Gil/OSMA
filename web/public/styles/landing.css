@@ -5,7 +5,7 @@
   overflow: hidden;
 }
 
-/* Fondo Aurora animado inspirado en AuroraBackdrop de YTMA */
+/* Fondo Aurora animado inspirado en AuroraBackdrop de OSMA */
 .hero-aurora {
   position: absolute;
   inset: -120px -80px auto;
@@ -86,7 +86,7 @@
   gap: 6px;
 }
 
-/* Mockup interactivo del reproductor YTMA */
+/* Mockup interactivo del reproductor OSMA */
 .hero-visual {
   display: flex;
   justify-content: center;

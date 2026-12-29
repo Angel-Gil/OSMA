@@ -10,8 +10,10 @@ use ytm_core::models::{
     AccountProfile, ArtistDetail, AudioQuality, BackupImportSummary, CollectionDetail,
     CollectionKind, CollectionSummary, ContentLocale, EntityLink, HomeChip, HomeFeed, HomeShelf,
     LyricLine, LyricWord, LyricsSyncMode, RecapArtistStat, RecapSummary, RecapTrackStat,
-    ResolvedStream, SearchFilter, SearchResults, SkipSegment, StreamSourceKind,
-    TaggedDownloadMetadata, Thumbnail, TrackItem, TrackLyrics,
+    ResolvedStream, ResolvedVideoStream, SearchFilter, SearchResults, SkipSegment,
+    StreamSourceKind, TaggedDownloadMetadata, Thumbnail, TrackItem, TrackLyrics,
+    VideoAudioTrackOption, VideoCaptionTrack, VideoCodecPreference, VideoSubtitleCue, YoutubeFeed,
+    YoutubeVideoItem,
 };
 use ytm_core::YtmEngine;
 
@@ -25,7 +27,7 @@ fn init_logging_once() {
         {
             android_logger::init_once(
                 android_logger::Config::default()
-                    .with_tag("YtmaRust")
+                    .with_tag("OsmaRust")
                     .with_max_level(log::LevelFilter::Info),
             );
         }
@@ -76,6 +78,7 @@ pub struct FfiTrackItem {
     pub duration_seconds: Option<u32>,
     pub thumbnails: Vec<FfiThumbnail>,
     pub is_explicit: bool,
+    pub is_topic_audio: bool,
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
@@ -303,6 +306,17 @@ impl FfiYtmClient {
 
     pub fn set_locale(&self, hl: String, gl: String) {
         self.engine.set_locale(ContentLocale::normalized(&hl, &gl));
+    }
+
+    pub fn set_prefer_topic_audio(&self, enabled: bool) {
+        self.engine.set_prefer_topic_audio(enabled);
+    }
+
+    pub fn resolve_topic_track(&self, track: FfiTrackItem) -> FfiTrackItem {
+        let resolved = self
+            .runtime
+            .block_on(self.engine.resolve_topic_track(unmap_track(track)));
+        map_track(resolved)
     }
 
     pub fn get_home_feed(&self, chip_params: Option<String>) -> Result<FfiHomeFeed, FfiError> {
@@ -585,6 +599,244 @@ impl FfiYtmClient {
         )?;
         Ok(())
     }
+
+    pub fn get_youtube_home(&self, chip_params: Option<String>) -> Result<FfiYoutubeFeed, FfiError> {
+        let feed = self
+            .runtime
+            .block_on(self.engine.youtube_home(chip_params.as_deref()))?;
+        Ok(map_youtube_feed(feed))
+    }
+
+    pub fn search_youtube(&self, query: String) -> Result<Vec<FfiYoutubeVideoItem>, FfiError> {
+        let items = self.runtime.block_on(self.engine.youtube_search(&query))?;
+        Ok(items.into_iter().map(map_youtube_video).collect())
+    }
+
+    pub fn get_youtube_related(&self, video_id: String) -> Result<Vec<FfiYoutubeVideoItem>, FfiError> {
+        let items = self
+            .runtime
+            .block_on(self.engine.youtube_related(&video_id))?;
+        Ok(items.into_iter().map(map_youtube_video).collect())
+    }
+
+    pub fn resolve_video_stream(
+        &self,
+        video_id: String,
+        max_height: u32,
+    ) -> Result<FfiResolvedVideoStream, FfiError> {
+        let stream = self
+            .runtime
+            .block_on(self.engine.resolve_video_stream(&video_id, max_height))?;
+        Ok(map_video_stream(stream))
+    }
+
+    pub fn resolve_video_stream_with_options(
+        &self,
+        video_id: String,
+        max_height: u32,
+        codec: FfiVideoCodecPreference,
+        preferred_audio_track_id: Option<String>,
+    ) -> Result<FfiResolvedVideoStream, FfiError> {
+        let stream = self.runtime.block_on(
+            self.engine.resolve_video_stream_with_options(
+                &video_id,
+                max_height,
+                map_ffi_video_codec(codec),
+                preferred_audio_track_id.as_deref(),
+            ),
+        )?;
+        Ok(map_video_stream(stream))
+    }
+
+    pub fn fetch_video_subtitles(
+        &self,
+        base_url: String,
+    ) -> Result<Vec<FfiVideoSubtitleCue>, FfiError> {
+        let cues = self
+            .runtime
+            .block_on(self.engine.fetch_video_subtitles(&base_url))?;
+        Ok(cues
+            .into_iter()
+            .map(|VideoSubtitleCue { start_ms, end_ms, text }| FfiVideoSubtitleCue {
+                start_ms,
+                end_ms,
+                text,
+            })
+            .collect())
+    }
+
+    pub fn resolve_video_download_stream(
+        &self,
+        video_id: String,
+        max_height: u32,
+    ) -> Result<FfiResolvedVideoStream, FfiError> {
+        let stream = self
+            .runtime
+            .block_on(self.engine.resolve_video_download_stream(&video_id, max_height))?;
+        Ok(map_video_stream(stream))
+    }
+}
+
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiVideoCodecPreference {
+    Auto,
+    Av1,
+    Vp9,
+    Avc,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiVideoAudioTrackOption {
+    pub id: String,
+    pub display_name: String,
+    pub language_code: String,
+    pub is_original: bool,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiVideoCaptionTrack {
+    pub language_code: String,
+    pub name: String,
+    pub base_url: String,
+    pub is_auto_generated: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiVideoSubtitleCue {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiResolvedVideoStream {
+    pub video_id: String,
+    pub url: String,
+    pub audio_url: Option<String>,
+    pub user_agent: String,
+    pub is_hls: bool,
+    pub width: u32,
+    pub height: u32,
+    pub mime_type: String,
+    pub content_length: Option<u64>,
+    pub audio_content_length: Option<u64>,
+    pub duration_ms: u64,
+    pub loudness_db: Option<f32>,
+    pub video_codec: String,
+    pub available_codecs: Vec<String>,
+    pub audio_tracks: Vec<FfiVideoAudioTrackOption>,
+    pub selected_audio_track_id: Option<String>,
+    pub caption_tracks: Vec<FfiVideoCaptionTrack>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiYoutubeVideoItem {
+    pub video_id: String,
+    pub title: String,
+    pub channel_name: String,
+    pub channel_id: Option<String>,
+    pub views_text: String,
+    pub published_text: String,
+    pub duration_seconds: Option<u32>,
+    pub duration_text: String,
+    pub thumbnails: Vec<FfiThumbnail>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiYoutubeFeed {
+    pub chips: Vec<FfiHomeChip>,
+    pub videos: Vec<FfiYoutubeVideoItem>,
+}
+
+fn map_ffi_video_codec(codec: FfiVideoCodecPreference) -> VideoCodecPreference {
+    match codec {
+        FfiVideoCodecPreference::Auto => VideoCodecPreference::Auto,
+        FfiVideoCodecPreference::Av1 => VideoCodecPreference::Av1,
+        FfiVideoCodecPreference::Vp9 => VideoCodecPreference::Vp9,
+        FfiVideoCodecPreference::Avc => VideoCodecPreference::Avc,
+    }
+}
+
+fn map_video_stream(stream: ResolvedVideoStream) -> FfiResolvedVideoStream {
+    FfiResolvedVideoStream {
+        video_id: stream.video_id,
+        url: stream.url,
+        audio_url: stream.audio_url,
+        user_agent: stream.user_agent,
+        is_hls: stream.is_hls,
+        width: stream.width,
+        height: stream.height,
+        mime_type: stream.mime_type,
+        content_length: stream.content_length,
+        audio_content_length: stream.audio_content_length,
+        duration_ms: stream.duration_ms,
+        loudness_db: stream.loudness_db,
+        video_codec: stream.video_codec,
+        available_codecs: stream.available_codecs,
+        audio_tracks: stream
+            .audio_tracks
+            .into_iter()
+            .map(
+                |VideoAudioTrackOption {
+                     id,
+                     display_name,
+                     language_code,
+                     is_original,
+                     is_default,
+                 }| FfiVideoAudioTrackOption {
+                    id,
+                    display_name,
+                    language_code,
+                    is_original,
+                    is_default,
+                },
+            )
+            .collect(),
+        selected_audio_track_id: stream.selected_audio_track_id,
+        caption_tracks: stream
+            .caption_tracks
+            .into_iter()
+            .map(
+                |VideoCaptionTrack {
+                     language_code,
+                     name,
+                     base_url,
+                     is_auto_generated,
+                 }| FfiVideoCaptionTrack {
+                    language_code,
+                    name,
+                    base_url,
+                    is_auto_generated,
+                },
+            )
+            .collect(),
+    }
+}
+
+fn map_youtube_video(item: YoutubeVideoItem) -> FfiYoutubeVideoItem {
+    FfiYoutubeVideoItem {
+        video_id: item.video_id,
+        title: item.title,
+        channel_name: item.channel_name,
+        channel_id: item.channel_id,
+        views_text: item.views_text,
+        published_text: item.published_text,
+        duration_seconds: item.duration_seconds,
+        duration_text: item.duration_text,
+        thumbnails: item.thumbnails.into_iter().map(map_thumbnail).collect(),
+    }
+}
+
+fn map_youtube_feed(feed: YoutubeFeed) -> FfiYoutubeFeed {
+    FfiYoutubeFeed {
+        chips: feed
+            .chips
+            .into_iter()
+            .map(|HomeChip { title, params }| FfiHomeChip { title, params })
+            .collect(),
+        videos: feed.videos.into_iter().map(map_youtube_video).collect(),
+    }
 }
 
 fn map_thumbnail(item: Thumbnail) -> FfiThumbnail {
@@ -611,6 +863,7 @@ fn map_track(item: TrackItem) -> FfiTrackItem {
         duration_seconds: item.duration_seconds,
         thumbnails: item.thumbnails.into_iter().map(map_thumbnail).collect(),
         is_explicit: item.is_explicit,
+        is_topic_audio: item.is_topic_audio,
     }
 }
 
@@ -760,6 +1013,7 @@ fn unmap_track(item: FfiTrackItem) -> TrackItem {
             })
             .collect(),
         is_explicit: item.is_explicit,
+        is_topic_audio: item.is_topic_audio,
     }
 }
 

@@ -1,8 +1,8 @@
 # Perfil base ART para acelerar arranque en frio, Compose 120 Hz y motor Media3/UniFFI.
 # H: hot, S: startup, P: post-startup.
 
-HSPLcom/ytma/app/**->**(**)**
-Lcom/ytma/app/**;
+HSPLcom/osma/app/**->**(**)**
+Lcom/osma/app/**;
 
 HSPLuniffi/ytm_ffi/**->**(**)**
 Luniffi/ytm_ffi/**;

@@ -97,6 +97,14 @@ val prepareRustHostShims by tasks.registering {
 
 val buildRustArm64 by tasks.registering(Exec::class) {
     dependsOn(prepareRustHostShims)
+    inputs.files(
+        fileTree(File(rustWorkspaceDir, "crates")) {
+            include("**/*.rs", "**/Cargo.toml")
+        },
+        File(rustWorkspaceDir, "Cargo.toml"),
+        File(rustWorkspaceDir, "Cargo.lock")
+    )
+    outputs.files(rustArm64Lib, file("src/main/jniLibs/arm64-v8a/libytm_ffi.so"))
     workingDir = rustWorkspaceDir
     val currentPath = System.getenv("PATH").orEmpty()
     environment("PATH", "${hostShimsBinDir.get().asFile.absolutePath};$currentPath")
@@ -155,15 +163,15 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
-    namespace = "com.ytma.app"
+    namespace = "com.osma.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.ytma.app"
+        applicationId = "com.osma.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.5"
+        versionCode = 4
+        versionName = "0.3.0"
 
         ndk {
             abiFilters += "arm64-v8a"

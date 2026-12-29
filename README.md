@@ -1,4 +1,4 @@
-# YTMA
+# OSMA
 
 Cliente nativo de **YouTube Music** para Android (`arm64-v8a`) construido con un core en **Rust** (`ytm-core`), puente **UniFFI**, interfaz en **Jetpack Compose Material 3** y motor de reproducción en segundo plano con **AndroidX Media3**. Inspirado en [ytm-rs](https://github.com/grapedjuice/ytm-rs) y diseñado para reproducir música sin cortes a ~30 segundos, funcionar 100% sin cuenta y ofrecer descargas etiquetadas de alta calidad.
 
@@ -17,10 +17,10 @@ Cliente nativo de **YouTube Music** para Android (`arm64-v8a`) construido con un
   - Descarga paralela (4 bloques progresivos / 5 segmentos HLS) con barra y porcentaje `%` visible también dentro del reproductor.
   - Selector de formato (**MP3** real vía codificador puro Rust `shine-rs`, o **M4A** sin recodificar) y calidad (`Alta`, `Estándar`, `Ahorro`) con opción *"Usar siempre"*.
   - Enriquecimiento automático desde **Deezer**, **iTunes** y **Letras** con etiquetado [`lofty`](https://crates.io/crates/lofty) (título, colaboradores, álbum, género, año, ISRC, BPM, letra y portada 1000×1000) usando el formato `"Nombre Canción - Artista, Colaboradores"`.
-  - Destino configurable: `Música/YTMA` (con respaldo automático a `Descargas/YTMA` o carpeta de app en dispositivos restrictivos) o carpeta personalizada mediante SAF.
+  - Destino configurable: `Música/OSMA` (con respaldo automático a `Descargas/OSMA` o carpeta de app en dispositivos restrictivos) o carpeta personalizada mediante SAF.
 - **Ecualizador DSP real:** 5 bandas (`60 Hz`–`14 kHz`), presets (*Plano, Bajos, Latino, Pop, Rock, Voces, Acústico*) y refuerzo de graves (`BassBoost`).
 - **Experiencia visual:** paleta ambiental multi-color extraída de la portada, carátulas HD, cambio de canción deslizando la portada (`HorizontalPager`), letras **karaoke** (TTML / Rich-LRC / LRC) con salto por línea, **SponsorBlock** anónimo y **protector de pantalla OLED/AMOLED** anti-quemado.
-- **Gestor de actualizaciones:** al abrir la app desde cero consulta [GitHub Releases](https://github.com/Angel-Gil/YTMA/releases) y envía notificación + diálogo si existe una versión superior (por ejemplo `v0.1.1` frente a `v0.1.0`).
+- **Gestor de actualizaciones:** al abrir la app desde cero consulta [GitHub Releases](https://github.com/Angel-Gil/OSMA/releases) y envía notificación + diálogo si existe una versión superior (por ejemplo `v0.1.1` frente a `v0.1.0`).
 
 ## Arquitectura
 
@@ -39,7 +39,7 @@ flowchart LR
 
 ## Descarga e instalación
 
-1. Ve a la sección de [**Releases**](https://github.com/Angel-Gil/YTMA/releases).
+1. Ve a la sección de [**Releases**](https://github.com/Angel-Gil/OSMA/releases).
 2. Descarga el archivo `app-release.apk` de la última versión (ej. `v0.1.0`).
 3. Instálalo en tu teléfono Android (`arm64-v8a`, Android 8.0 o superior) habilitando orígenes desconocidos.
 
@@ -65,9 +65,9 @@ cd android
 Para firmar `app-release.apk`, crea `android/keystore.properties` (ignorado por Git):
 
 ```properties
-storeFile=ytma-release.jks
+storeFile=osma-release.jks
 storePassword=TU_PASSWORD
-keyAlias=ytma_release
+keyAlias=osma_release
 keyPassword=TU_PASSWORD
 ```
 

@@ -12,10 +12,13 @@ use crate::constants::{
     ONE_MIB_PROBE_END, PROBE_TIMEOUT_SECS, REFUSAL_TTL_SECS, VISIONOS_PROFILE,
 };
 use crate::error::CoreError;
-use crate::models::{AudioQuality, ResolvedStream, StreamSourceKind};
+use crate::models::{
+    AudioQuality, ResolvedStream, ResolvedVideoStream, StreamSourceKind, VideoCodecPreference,
+};
 use crate::player_clients::{
-    extract_hls_audio_playlist, extract_progressive_audio, fetch_client_visitor_data,
-    fetch_player_response,
+    extract_adaptive_mp4_video, extract_adaptive_video_with_options, extract_hls_audio_playlist,
+    extract_hls_master_video, extract_muxed_mp4_video, extract_progressive_audio,
+    fetch_client_visitor_data, fetch_player_response,
 };
 use crate::web_remix::WebRemixClient;
 
@@ -312,6 +315,157 @@ impl StreamResolver {
                 fetch_player_response(http, video_id, &fresh_visitor, profile).await
             }
         }
+    }
+
+    /// Resuelve un stream de video para reproduccion priorizando HLS maestro adaptativo.
+    pub async fn resolve_video_stream(
+        &self,
+        http: &reqwest::Client,
+        video_id: &str,
+        max_height: u32,
+    ) -> Result<ResolvedVideoStream, CoreError> {
+        self.resolve_video_stream_with_options(
+            http,
+            video_id,
+            max_height,
+            VideoCodecPreference::Auto,
+            None,
+        )
+        .await
+    }
+
+    /// Resuelve video priorizando siempre HLS (`hlsManifestUrl`) para evitar HTTP 403 en 1 MiB
+    /// y congelamientos al adelantar/retroceder; códec y pista de audio se aplican en ExoPlayer.
+    pub async fn resolve_video_stream_with_options(
+        &self,
+        http: &reqwest::Client,
+        video_id: &str,
+        max_height: u32,
+        codec_pref: VideoCodecPreference,
+        preferred_audio_track_id: Option<&str>,
+    ) -> Result<ResolvedVideoStream, CoreError> {
+        let profiles: &[(&ClientProfile, bool)] = &[
+            (&VISIONOS_PROFILE, true),
+            (&IOS_APP_PROFILE, false),
+            (&IOS_PRODUCER_PROFILE, true),
+            (&ANDROID_APP_PROFILE, true),
+        ];
+        let mut last_error: Option<CoreError> = None;
+        let mut fallback_streams: Vec<ResolvedVideoStream> = Vec::new();
+
+        for &(profile, use_visitor) in profiles {
+            let player_json = match self.fetch_player(http, video_id, profile, use_visitor).await {
+                Ok(json) => json,
+                Err(error) => {
+                    log::warn!("Fallo /player video {} para {video_id}: {error}", profile.name);
+                    last_error = Some(error);
+                    continue;
+                }
+            };
+
+            match extract_hls_master_video(&player_json, video_id, profile) {
+                Ok(hls_stream) => return Ok(hls_stream),
+                Err(error) => last_error = Some(error),
+            }
+
+            if let Ok(adaptive) = extract_adaptive_video_with_options(
+                &player_json,
+                video_id,
+                profile,
+                max_height,
+                codec_pref,
+                preferred_audio_track_id,
+            ) {
+                fallback_streams.push(adaptive);
+            } else if let Ok(muxed) = extract_muxed_mp4_video(&player_json, video_id, profile) {
+                fallback_streams.push(muxed);
+            }
+        }
+
+        // Si ningún perfil ofreció HLS, usar un fallback que supere la sonda de 1 MiB.
+        for candidate in &fallback_streams {
+            let probe_target = ResolvedStream {
+                video_id: candidate.video_id.clone(),
+                url: candidate.url.clone(),
+                user_agent: candidate.user_agent.clone(),
+                is_hls: false,
+                source_kind: StreamSourceKind::VisionOsProgressive,
+                mime_type: candidate.mime_type.clone(),
+                itag: 0,
+                bitrate_bps: None,
+                content_length: candidate.content_length,
+                duration_ms: candidate.duration_ms,
+                loudness_db: candidate.loudness_db,
+            };
+            if probe_past_one_mib(http, &probe_target).await != ProbeOutcome::RefusedAtOneMib {
+                return Ok(candidate.clone());
+            }
+        }
+
+        fallback_streams.into_iter().next().ok_or_else(|| {
+            last_error.unwrap_or_else(|| {
+                CoreError::StreamUnavailable("No se encontró stream de video disponible".to_owned())
+            })
+        })
+    }
+
+    /// Resuelve un stream de video para descarga MP4 priorizando H.264 adaptativo + AAC.
+    pub async fn resolve_video_download_stream(
+        &self,
+        http: &reqwest::Client,
+        video_id: &str,
+        max_height: u32,
+    ) -> Result<ResolvedVideoStream, CoreError> {
+        self.resolve_video_internal(http, video_id, max_height, true)
+            .await
+    }
+
+    async fn resolve_video_internal(
+        &self,
+        http: &reqwest::Client,
+        video_id: &str,
+        max_height: u32,
+        prefer_mp4_download: bool,
+    ) -> Result<ResolvedVideoStream, CoreError> {
+        let profiles: &[(&ClientProfile, bool)] = &[
+            (&VISIONOS_PROFILE, true),
+            (&IOS_APP_PROFILE, false),
+            (&IOS_PRODUCER_PROFILE, true),
+            (&ANDROID_APP_PROFILE, true),
+        ];
+        let mut last_error: Option<CoreError> = None;
+
+        for &(profile, use_visitor) in profiles {
+            let player_json = match self.fetch_player(http, video_id, profile, use_visitor).await {
+                Ok(json) => json,
+                Err(error) => {
+                    log::warn!("Fallo /player video {} para {video_id}: {error}", profile.name);
+                    last_error = Some(error);
+                    continue;
+                }
+            };
+
+            let picked = if prefer_mp4_download {
+                extract_adaptive_mp4_video(&player_json, video_id, profile, max_height)
+                    .or_else(|_| extract_muxed_mp4_video(&player_json, video_id, profile))
+                    .or_else(|_| extract_hls_master_video(&player_json, video_id, profile))
+            } else {
+                extract_hls_master_video(&player_json, video_id, profile)
+                    .or_else(|_| {
+                        extract_adaptive_mp4_video(&player_json, video_id, profile, max_height)
+                    })
+                    .or_else(|_| extract_muxed_mp4_video(&player_json, video_id, profile))
+            };
+
+            match picked {
+                Ok(stream) => return Ok(stream),
+                Err(error) => last_error = Some(error),
+            }
+        }
+
+        Err(last_error.unwrap_or_else(|| {
+            CoreError::StreamUnavailable("No se encontró stream de video disponible".to_owned())
+        }))
     }
 
     async fn try_progressive_from_json(

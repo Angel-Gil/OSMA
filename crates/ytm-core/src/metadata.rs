@@ -445,7 +445,7 @@ fn sanitize_file_stem(raw: &str) -> String {
     let truncated: String = collapsed.chars().take(MAX_FILE_STEM_CHARS).collect();
     let trimmed = truncated.trim_matches([' ', '.']).to_owned();
     if trimmed.is_empty() {
-        "cancion_ytma".to_owned()
+        "cancion_osma".to_owned()
     } else {
         trimmed
     }

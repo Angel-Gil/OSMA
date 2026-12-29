@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">YTMA</string>
+    <string name="app_name">OSMA</string>
     <string name="nav_home">Inicio</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_library">Biblioteca</string>
@@ -60,12 +60,12 @@
     <string name="eq_reset">Restablecer</string>
     <string name="eq_bass_boost">Refuerzo de graves</string>
     <string name="open_equalizer">Abrir ecualizador</string>
-    <string name="update_channel_name">Actualizaciones de YTMA</string>
+    <string name="update_channel_name">Actualizaciones de OSMA</string>
     <string name="update_notification_title">Nueva actualización disponible (%1$s)</string>
-    <string name="update_notification_body">Toca para descargar YTMA %1$s desde GitHub</string>
+    <string name="update_notification_body">Toca para descargar OSMA %1$s desde GitHub</string>
     <string name="update_dialog_title">Nueva versión disponible</string>
     <string name="update_dialog_versions">Instalada: v%1$s  →  Nueva: %2$s</string>
-    <string name="update_download_action">Descargar actualización</string>
+    <string name="update_download_action">Actualizar ahora</string>
     <string name="update_later">Más tarde</string>
     <string name="update_downloading">Descargando actualización… %1$d%%</string>
     <string name="update_verifying">Verificando integridad SHA-256…</string>
@@ -73,7 +73,7 @@
     <string name="update_ready_unverified">APK descargado (este release no publicó SHA-256).</string>
     <string name="update_install_action">Instalar ahora</string>
     <string name="update_open_browser">Abrir en navegador</string>
-    <string name="update_permission_required">Activa "Instalar apps desconocidas" para YTMA y vuelve a pulsar Instalar.</string>
+    <string name="update_permission_required">Activa "Instalar apps desconocidas" para OSMA y vuelve a pulsar Instalar.</string>
     <string name="check_updates_action">Buscar actualizaciones</string>
     <string name="default_quality_label">Calidad</string>
     <string name="downloading_progress">Descargando %1$d de %2$d</string>
@@ -84,7 +84,7 @@
     <string name="offline_no_upcoming">Tus canciones descargadas siguen disponibles hasta recuperar la conexión.</string>
     <string name="downloads_folder_title">Carpeta de descargas</string>
     <string name="choose_folder">Elegir carpeta</string>
-    <string name="reset_folder">Usar Música/YTMA</string>
+    <string name="reset_folder">Usar Música/OSMA</string>
     <string name="ask_folder_toggle">Preguntar carpeta al descargar</string>
     <string name="oled_section_title">Pantalla OLED / AMOLED</string>
     <string name="oled_mode_toggle">Protector anti-quemado al dejarla encendida</string>
@@ -103,9 +103,9 @@
     <string name="local_playlists_section">Listas en este teléfono</string>
     <string name="unknown_artist">Artista desconocido</string>
     <string name="error_generic">Ocurrió un error inesperado</string>
-    <string name="qs_tile_label">YTMA</string>
+    <string name="qs_tile_label">OSMA</string>
     <string name="shortcut_search_short">Buscar</string>
-    <string name="shortcut_search_long">Buscar música en YTMA</string>
+    <string name="shortcut_search_long">Buscar música en OSMA</string>
     <string name="shortcut_liked_short">Favoritos</string>
     <string name="shortcut_liked_long">Abrir canciones favoritas</string>
     <string name="shortcut_local_short">Local / FLAC</string>

@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  var C = window.YTMA.CONSTANTS;
+  var C = window.OSMA.CONSTANTS;
 
   function formatTime(totalSeconds) {
     var safe = Math.max(0, Math.floor(totalSeconds));

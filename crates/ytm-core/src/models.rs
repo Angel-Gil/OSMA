@@ -62,6 +62,8 @@ pub struct TrackItem {
     pub duration_seconds: Option<u32>,
     pub thumbnails: Vec<Thumbnail>,
     pub is_explicit: bool,
+    #[serde(default)]
+    pub is_topic_audio: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -258,4 +260,83 @@ pub struct TaggedDownloadMetadata {
     pub album: Option<String>,
     pub release_year: Option<u32>,
     pub genre: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VideoCodecPreference {
+    Auto,
+    Av1,
+    Vp9,
+    Avc,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoAudioTrackOption {
+    pub id: String,
+    pub display_name: String,
+    pub language_code: String,
+    pub is_original: bool,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoCaptionTrack {
+    pub language_code: String,
+    pub name: String,
+    pub base_url: String,
+    pub is_auto_generated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoSubtitleCue {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// Stream de video resuelto (HLS maestro adaptativo, MP4+AAC adaptativo o MP4 muxado).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedVideoStream {
+    pub video_id: String,
+    pub url: String,
+    pub audio_url: Option<String>,
+    pub user_agent: String,
+    pub is_hls: bool,
+    pub width: u32,
+    pub height: u32,
+    pub mime_type: String,
+    pub content_length: Option<u64>,
+    pub audio_content_length: Option<u64>,
+    pub duration_ms: u64,
+    pub loudness_db: Option<f32>,
+    #[serde(default)]
+    pub video_codec: String,
+    #[serde(default)]
+    pub available_codecs: Vec<String>,
+    #[serde(default)]
+    pub audio_tracks: Vec<VideoAudioTrackOption>,
+    #[serde(default)]
+    pub selected_audio_track_id: Option<String>,
+    #[serde(default)]
+    pub caption_tracks: Vec<VideoCaptionTrack>,
+}
+
+/// Elemento de video del catálogo general de YouTube (exclusivo del Modo YouTube oculto).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YoutubeVideoItem {
+    pub video_id: String,
+    pub title: String,
+    pub channel_name: String,
+    pub channel_id: Option<String>,
+    pub views_text: String,
+    pub published_text: String,
+    pub duration_seconds: Option<u32>,
+    pub duration_text: String,
+    pub thumbnails: Vec<Thumbnail>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YoutubeFeed {
+    pub chips: Vec<HomeChip>,
+    pub videos: Vec<YoutubeVideoItem>,
 }

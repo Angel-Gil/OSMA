@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "YTMA"
+rootProject.name = "OSMA"
 include(":app")

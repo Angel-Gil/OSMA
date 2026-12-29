@@ -8,9 +8,9 @@
         android:shortcutLongLabel="@string/shortcut_search_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ytma.app"
-            android:targetClass="com.ytma.app.MainActivity">
-            <extra android:name="ytma_shortcut" android:value="search" />
+            android:targetPackage="com.osma.app"
+            android:targetClass="com.osma.app.MainActivity">
+            <extra android:name="osma_shortcut" android:value="search" />
         </intent>
     </shortcut>
     <shortcut
@@ -21,9 +21,9 @@
         android:shortcutLongLabel="@string/shortcut_liked_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ytma.app"
-            android:targetClass="com.ytma.app.MainActivity">
-            <extra android:name="ytma_shortcut" android:value="liked" />
+            android:targetPackage="com.osma.app"
+            android:targetClass="com.osma.app.MainActivity">
+            <extra android:name="osma_shortcut" android:value="liked" />
         </intent>
     </shortcut>
     <shortcut
@@ -34,9 +34,9 @@
         android:shortcutLongLabel="@string/shortcut_local_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ytma.app"
-            android:targetClass="com.ytma.app.MainActivity">
-            <extra android:name="ytma_shortcut" android:value="local" />
+            android:targetPackage="com.osma.app"
+            android:targetClass="com.osma.app.MainActivity">
+            <extra android:name="osma_shortcut" android:value="local" />
         </intent>
     </shortcut>
     <shortcut
@@ -47,9 +47,9 @@
         android:shortcutLongLabel="@string/shortcut_downloads_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ytma.app"
-            android:targetClass="com.ytma.app.MainActivity">
-            <extra android:name="ytma_shortcut" android:value="downloads" />
+            android:targetPackage="com.osma.app"
+            android:targetClass="com.osma.app.MainActivity">
+            <extra android:name="osma_shortcut" android:value="downloads" />
         </intent>
     </shortcut>
 </shortcuts>

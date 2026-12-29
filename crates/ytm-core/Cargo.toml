@@ -3,7 +3,7 @@ name = "ytm-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Core Rust de YouTube Music y resolucion adaptativa de audio para YTMA"
+description = "Core Rust de YouTube Music y resolucion adaptativa de audio para OSMA"
 
 [dependencies]
 base64 = "0.22"

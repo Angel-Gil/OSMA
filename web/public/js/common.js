@@ -1,8 +1,8 @@
 (function () {
   "use strict";
 
-  window.YTMA = window.YTMA || {};
-  var C = window.YTMA.CONSTANTS;
+  window.OSMA = window.OSMA || {};
+  var C = window.OSMA.CONSTANTS;
 
   /**
    * Crea un nodo DOM de forma segura usando textContent para evitar inyección HTML.
@@ -109,7 +109,7 @@
   function isSafeGitHubUrl(rawUrl) {
     if (typeof rawUrl !== "string") return false;
     return (
-      rawUrl.indexOf("https://github.com/Angel-Gil/YTMA/") === 0 ||
+      rawUrl.indexOf("https://github.com/Angel-Gil/OSMA/") === 0 ||
       rawUrl.indexOf("https://objects.githubusercontent.com/") === 0
     );
   }
@@ -186,7 +186,7 @@
     loadLatestRelease();
   }
 
-  window.YTMA.ui = {
+  window.OSMA.ui = {
     el: el
   };
 

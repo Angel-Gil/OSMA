@@ -1,8 +1,8 @@
 (function () {
   "use strict";
 
-  var docsData = window.YTMA.DOCS_DATA || [];
-  var el = window.YTMA.ui.el;
+  var docsData = window.OSMA.DOCS_DATA || [];
+  var el = window.OSMA.ui.el;
 
   var sidebarNav = document.getElementById("docs-nav");
   var sidebarDrawer = document.getElementById("docs-sidebar");
