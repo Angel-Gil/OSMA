@@ -15,6 +15,9 @@ import com.osma.app.domain.model.SpeedDialItemType
 import com.osma.app.domain.model.TopicTrackHelper
 import com.osma.app.domain.model.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,35 +52,107 @@ class HomeViewModel(
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private var lastHeroIds: Set<String> = emptySet()
+    private var lastShelfTrackIds: Set<String> = emptySet()
+    private var lastCollectionIds: Set<String> = emptySet()
+    private val usedChipParams = LinkedHashSet<String>()
+    private val usedRadioSeedIds = LinkedHashSet<String>()
+
     init {
-        loadHome(chipParams = null)
+        loadHome(chipParams = null, isExplicitRefresh = false)
     }
 
-    fun loadHome(chipParams: String?) {
-        val nextChip = if (chipParams == _uiState.value.selectedChipParams && chipParams != null) {
+    fun loadHome(chipParams: String?, isExplicitRefresh: Boolean = false) {
+        val nextChip = if (!isExplicitRefresh && chipParams == _uiState.value.selectedChipParams && chipParams != null) {
             null
         } else {
             chipParams
         }
         viewModelScope.launch {
+            if (nextChip == null && isExplicitRefresh) {
+                val current = _uiState.value
+                lastHeroIds = current.heroTracks.mapTo(mutableSetOf()) { it.id }
+                lastShelfTrackIds = current.allShelves.flatMap { it.tracks }.mapTo(mutableSetOf()) { it.id }
+                lastCollectionIds = current.allShelves.flatMap { it.collections }.mapTo(mutableSetOf()) { it.browseId }
+            }
             _uiState.update { it.copy(isLoading = true, selectedChipParams = nextChip, errorMessage = null) }
             try {
-                val feed = repository.getHomeFeed(nextChip)
                 val random = Random(System.nanoTime())
-                val diversifiedShelves = diversifyShelves(feed.shelves, random)
-                val initialHero = buildHeroTracks(diversifiedShelves, emptyList(), random)
-                _uiState.update { current ->
-                    current.copy(
-                        chips = feed.chips.ifEmpty { current.chips },
-                        allShelves = diversifiedShelves,
-                        shelves = HomeAndListHelper.applyHomeLayout(diversifiedShelves, current.layoutPreferences),
-                        heroTracks = initialHero,
-                        errorMessage = null
-                    )
-                }
+                val knownChips = _uiState.value.chips
+                val signedIn = repository.isSignedIn()
+
                 if (nextChip == null) {
-                    launch { enrichHeroWithLocalSeed(diversifiedShelves, random) }
+                    val chipsToExplore = if (knownChips.isNotEmpty() && (!signedIn || isExplicitRefresh)) {
+                        pickNextChips(knownChips, if (isExplicitRefresh) 2 else 1, random)
+                    } else {
+                        emptyList()
+                    }
+                    val (feed, radioTracks, discoveryShelves) = coroutineScope {
+                        val baseDeferred = async(Dispatchers.IO) { repository.getHomeFeed(null) }
+                        val radioDeferred = async(Dispatchers.IO) { fetchFreshLocalRadioTracks(random) }
+                        val discoveryDeferred = chipsToExplore.map { chip ->
+                            async(Dispatchers.IO) {
+                                runCatching { repository.getHomeFeed(chip.params).shelves }.getOrDefault(emptyList())
+                            }
+                        }
+                        Triple(
+                            baseDeferred.await(),
+                            radioDeferred.await(),
+                            discoveryDeferred.awaitAll().flatten()
+                        )
+                    }
+
+                    val preferTopic = sessionStore.isPreferTopicAudioEnabled()
+                    val mergedShelves = if (discoveryShelves.isNotEmpty() || radioTracks.isNotEmpty() || lastShelfTrackIds.isNotEmpty()) {
+                        TopicTrackHelper.mergeDiverseShelves(
+                            baseShelves = feed.shelves,
+                            discoveryShelves = discoveryShelves,
+                            radioTracks = radioTracks,
+                            excludeTrackIds = lastShelfTrackIds,
+                            excludeCollectionIds = lastCollectionIds,
+                            random = random,
+                            preferTopic = preferTopic
+                        )
+                    } else {
+                        diversifyShelves(feed.shelves, random)
+                    }
+                    val nextHero = buildHeroTracks(mergedShelves, radioTracks, random, lastHeroIds)
+                    recordDisplayedIds(nextHero, mergedShelves)
+
+                    _uiState.update { current ->
+                        current.copy(
+                            chips = feed.chips.ifEmpty { current.chips },
+                            allShelves = mergedShelves,
+                            shelves = HomeAndListHelper.applyHomeLayout(mergedShelves, current.layoutPreferences),
+                            heroTracks = nextHero,
+                            errorMessage = null
+                        )
+                    }
+                    // En el arranque inicial aún no conocíamos los chips; mezcla 1 chip rotado sin bloquear el primer pintado.
+                    if (knownChips.isEmpty() && feed.chips.isNotEmpty() && !signedIn) {
+                        launch {
+                            enrichAnonymousHomeWithChip(
+                                baseShelves = feed.shelves,
+                                availableChips = feed.chips,
+                                radioTracks = radioTracks,
+                                random = random
+                            )
+                        }
+                    }
                     launch { upgradeNonTopicHeroTracks() }
+                } else {
+                    val feed = repository.getHomeFeed(nextChip)
+                    val diversifiedShelves = diversifyShelves(feed.shelves, random)
+                    val initialHero = buildHeroTracks(diversifiedShelves, emptyList(), random, emptySet())
+                    _uiState.update { current ->
+                        current.copy(
+                            chips = feed.chips.ifEmpty { current.chips },
+                            allShelves = diversifiedShelves,
+                            shelves = HomeAndListHelper.applyHomeLayout(diversifiedShelves, current.layoutPreferences),
+                            heroTracks = initialHero,
+                            errorMessage = null
+                        )
+                    }
                 }
             } catch (error: Exception) {
                 _uiState.update {
@@ -89,20 +164,82 @@ class HomeViewModel(
         }
     }
 
-    private suspend fun enrichHeroWithLocalSeed(shelves: List<HomeShelf>, random: Random) {
-        val radioSeeds = withContext(Dispatchers.IO) {
-            val candidates = (repository.getHistory() + repository.getLocalLikes()).distinctBy { it.id }
-            val seed = candidates.randomOrNull(random) ?: return@withContext emptyList()
-            runCatching { repository.getRadioQueue(seed.id) }
-                .getOrDefault(emptyList())
-                .filterNot { it.id == seed.id }
+    private suspend fun enrichAnonymousHomeWithChip(
+        baseShelves: List<HomeShelf>,
+        availableChips: List<HomeChip>,
+        radioTracks: List<Track>,
+        random: Random
+    ) {
+        val chip = pickNextChips(availableChips, 1, random).firstOrNull() ?: return
+        val extraShelves = withContext(Dispatchers.IO) {
+            runCatching { repository.getHomeFeed(chip.params).shelves }.getOrDefault(emptyList())
         }
-        if (radioSeeds.isEmpty()) return
+        if (extraShelves.isEmpty()) return
+        val preferTopic = sessionStore.isPreferTopicAudioEnabled()
+        val merged = TopicTrackHelper.mergeDiverseShelves(
+            baseShelves = baseShelves,
+            discoveryShelves = extraShelves,
+            radioTracks = radioTracks,
+            excludeTrackIds = lastShelfTrackIds,
+            excludeCollectionIds = lastCollectionIds,
+            random = random,
+            preferTopic = preferTopic
+        )
+        val nextHero = buildHeroTracks(merged, radioTracks, random, lastHeroIds)
         _uiState.update { current ->
             if (current.selectedChipParams != null) return@update current
-            current.copy(heroTracks = buildHeroTracks(shelves, radioSeeds, random))
+            recordDisplayedIds(nextHero, merged)
+            current.copy(
+                allShelves = merged,
+                shelves = HomeAndListHelper.applyHomeLayout(merged, current.layoutPreferences),
+                heroTracks = nextHero
+            )
         }
         upgradeNonTopicHeroTracks()
+    }
+
+    private fun pickNextChips(chips: List<HomeChip>, count: Int, random: Random): List<HomeChip> {
+        if (chips.isEmpty() || count <= 0) return emptyList()
+        val available = chips.filterNot { it.params in usedChipParams }
+        val pool = if (available.isNotEmpty()) available else {
+            usedChipParams.clear()
+            chips
+        }
+        val selected = pool.shuffled(random).take(count)
+        selected.forEach { usedChipParams.add(it.params) }
+        return selected
+    }
+
+    private suspend fun fetchFreshLocalRadioTracks(random: Random): List<Track> = withContext(Dispatchers.IO) {
+        val candidates = (
+            repository.getHistory() +
+                repository.getLocalLikes() +
+                repository.getLocalPlaylists().flatMap { it.tracks }
+            ).distinctBy { it.id }
+        if (candidates.isEmpty()) return@withContext emptyList()
+        val unused = candidates.filterNot { it.id in usedRadioSeedIds }
+        val pool = if (unused.isNotEmpty()) unused else {
+            usedRadioSeedIds.clear()
+            candidates
+        }
+        val seeds = pool.shuffled(random).take(2)
+        seeds.forEach { usedRadioSeedIds.add(it.id) }
+        val seedIds = seeds.mapTo(mutableSetOf()) { it.id }
+        coroutineScope {
+            seeds.map { seed ->
+                async {
+                    runCatching { repository.getRadioQueue(seed.id) }
+                        .getOrDefault(emptyList())
+                        .filterNot { it.id in seedIds }
+                }
+            }.awaitAll().flatten().distinctBy { it.id }
+        }
+    }
+
+    private fun recordDisplayedIds(hero: List<Track>, shelves: List<HomeShelf>) {
+        lastHeroIds = hero.mapTo(mutableSetOf()) { it.id }
+        lastShelfTrackIds = shelves.flatMap { it.tracks }.mapTo(mutableSetOf()) { it.id }
+        lastCollectionIds = shelves.flatMap { it.collections }.mapTo(mutableSetOf()) { it.browseId }
     }
 
     // Reemplaza en segundo plano pistas de video en Selección rápida por su versión Topic si existe.
@@ -141,20 +278,22 @@ class HomeViewModel(
         }
     }
 
-    // Prioriza pistas oficiales Topic en Selección rápida y usa versiones normales como respaldo.
+    // Prioriza pistas oficiales Topic en Selección rápida excluyendo las recién mostradas.
     private fun buildHeroTracks(
         shelves: List<HomeShelf>,
         extraSeeds: List<Track>,
-        random: Random
+        random: Random,
+        excludeIds: Set<String>
     ): List<Track> = TopicTrackHelper.buildQuickPicksHero(
         shelves = shelves,
         extraSeeds = extraSeeds,
         random = random,
-        preferTopic = sessionStore.isPreferTopicAudioEnabled()
+        preferTopic = sessionStore.isPreferTopicAudioEnabled(),
+        excludeIds = excludeIds
     )
 
     fun retry() {
-        loadHome(chipParams = null)
+        loadHome(chipParams = null, isExplicitRefresh = true)
     }
 
     fun isPinned(id: String): Boolean = _uiState.value.speedDialItems.any { it.id == id }

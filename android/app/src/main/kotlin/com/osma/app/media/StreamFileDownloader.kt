@@ -34,19 +34,21 @@ object StreamFileDownloader {
     private const val PROGRESSIVE_PARALLEL_CHUNK_BYTES = 900L * 1024L
     private const val PROGRESSIVE_CONCURRENCY = 4
     private const val HLS_CONCURRENCY = 5
-    private const val STREAM_BUFFER_BYTES = 32 * 1024
+    private const val STREAM_BUFFER_BYTES = 64 * 1024
 
     suspend fun download(
         stream: StreamInfo,
         targetDir: File,
         videoId: String,
+        progressiveConcurrency: Int = PROGRESSIVE_CONCURRENCY,
+        hlsConcurrency: Int = HLS_CONCURRENCY,
         onProgress: (Float) -> Unit
     ): DownloadedFileResult {
         if (!targetDir.exists()) targetDir.mkdirs()
         return if (stream.isHls) {
-            downloadHls(stream, targetDir, videoId, onProgress)
+            downloadHls(stream, targetDir, videoId, hlsConcurrency.coerceAtLeast(1), onProgress)
         } else {
-            downloadProgressive(stream, targetDir, videoId, onProgress)
+            downloadProgressive(stream, targetDir, videoId, progressiveConcurrency.coerceAtLeast(1), onProgress)
         }
     }
 
@@ -54,6 +56,7 @@ object StreamFileDownloader {
         stream: StreamInfo,
         targetDir: File,
         videoId: String,
+        concurrency: Int,
         onProgress: (Float) -> Unit
     ): DownloadedFileResult {
         val totalLength = stream.contentLength ?: GooglevideoUrlHelper.parseClen(stream.url)
@@ -63,7 +66,7 @@ object StreamFileDownloader {
         val finalFile = File(targetDir, "$videoId.audio")
         val partFiles = ArrayList<File>()
         val downloadedBytes = AtomicLong(0L)
-        val semaphore = Semaphore(PROGRESSIVE_CONCURRENCY)
+        val semaphore = Semaphore(concurrency)
 
         try {
             val ranges = ArrayList<Pair<Long, Long>>()
@@ -164,6 +167,7 @@ object StreamFileDownloader {
         stream: StreamInfo,
         targetDir: File,
         videoId: String,
+        concurrency: Int,
         onProgress: (Float) -> Unit
     ): DownloadedFileResult {
         val tempDir = File(targetDir, "hls_${videoId}_tmp")
@@ -206,7 +210,7 @@ object StreamFileDownloader {
 
             val completed = AtomicInteger(0)
             val totalBytes = AtomicLong(0L)
-            val semaphore = Semaphore(HLS_CONCURRENCY)
+            val semaphore = Semaphore(concurrency)
 
             coroutineScope {
                 tasks.map { task ->
@@ -255,6 +259,7 @@ object StreamFileDownloader {
                 readTimeout = PlaybackConstants.HTTP_READ_TIMEOUT_MS
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", stream.userAgent)
+                setRequestProperty("Connection", "keep-alive")
             }
             try {
                 val code = connection.responseCode
@@ -278,11 +283,11 @@ object StreamFileDownloader {
                 if (written < expected) {
                     throw IOException("Bloque truncado: $written / $expected")
                 }
+                // No desconectar en éxito para reutilizar sockets TCP/TLS desde el pool keep-alive.
                 return
             } catch (error: IOException) {
-                lastError = error
-            } finally {
                 connection.disconnect()
+                lastError = error
             }
         }
         throw lastError ?: IOException("No se pudo descargar bloque $start-$endInclusive")
@@ -294,13 +299,15 @@ object StreamFileDownloader {
             readTimeout = PlaybackConstants.HTTP_READ_TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Connection", "keep-alive")
         }
         return try {
             val code = connection.responseCode
             if (code !in 200..299) throw IOException("HTTP $code al descargar audio")
             connection.inputStream.use { it.readBytes() }
-        } finally {
+        } catch (error: Exception) {
             connection.disconnect()
+            throw error
         }
     }
 }

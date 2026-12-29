@@ -35,6 +35,12 @@ Estructura de carpetas:
 
 ## Registro de Cambios
 
+### [2026-12-28] Modo Wi-Fi Fibra automático (protección térmica/CPU) e informe real de datos/batería
+- **Contexto:** Publicar en `README.md` mediciones reales de datos y batería por hora y aprovechar conexiones Wi-Fi rápidas no medidas (500 Mbps) sin calentar ni ralentizar el CPU.
+- **Archivos:** `BandwidthTurboPolicy.kt`, `BandwidthTurboPolicyTest.kt` (creados); `NetworkMonitor.kt`, `AudioDiskCache.kt`, `StreamFileDownloader.kt`, `AudioOfflineStore.kt`, `GooglevideoChunkedDataSource.kt`, `PlaybackService.kt`, `QueuePreloader.kt`, `PlaybackExtrasCoordinator.kt`, `AppContainer.kt`, `README.md` (modificados).
+- **Explicación:** Activa `TURBO_WIFI` solo con Wi-Fi/Ethernet no medido (`NET_CAPABILITY_NOT_METERED`), `≥ 50 Mbps`, sin ahorro de energía y temperatura normal (`< THERMAL_STATUS_MODERATE`). Paraleliza únicamente I/O de red (`3` descargas, `6/8` bloques/HLS, `8` preloads, read-ahead de 1 bloque `900 KB`, `keep-alive`, caché `512 MB` con `≥ 4 GB` libres y pre-warm de 2 portadas/letras); serializa MP3/remux/tagging en 1 solo hilo con `THREAD_PRIORITY_BACKGROUND`. Además, en Inicio sin cuenta `HomeViewModel` + `TopicTrackHelper` ahora rotan chips de mood/género y 2 semillas de radio locales excluyendo los IDs recién mostrados en Selección rápida y Mixes.
+- **Verificación:** Rust **20/20**, Kotlin **63/63** (`FAIL=0 ERR=0`), APK firmado `v2: true` y release `0.3.0` reemplazado en GitHub.
+
 ### [2026-12-28] OSMA 0.3.0: Smart Playlists, radios, migración YTMA y actualizador 1-toque
 - **Contexto:** Completar la Fase B de biblioteca y descubrimiento, facilitar el salto desde `YTMA` conservando descargas/respaldo y evitar la instalación manual de actualizaciones.
 - **Archivos:** `SmartPlaylistModels.kt`, `SmartPlaylistBuilderTest.kt`, `LegacyYtmaMigrationHelper.kt`, `YtmaMigrationDialog.kt`, `UpdateInstallReceiver.kt` (creados); `PlaybackConstants.kt`, `HomeCustomizationModels.kt`, `LocalAudioModels.kt`, `CollectionViewModel.kt`, `LibraryViewModel.kt`, `LibraryScreen.kt`, `CollectionScreen.kt`, `ArtistScreen.kt`, `HomeScreen.kt`, `QueuePlaybackManager.kt`, `PlayerViewModel.kt`, `DownloadRecoveryScanner.kt`, `AudioOfflineStore.kt`, `SecureSessionStore.kt`, `UpdateModels.kt`, `AppUpdateManager.kt`, `UpdateAvailableDialog.kt`, `SettingsScreen.kt`, `OsmaRootScreen.kt`, `AndroidManifest.xml`, `strings.xml` (modificados).

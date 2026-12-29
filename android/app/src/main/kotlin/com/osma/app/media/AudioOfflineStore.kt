@@ -3,6 +3,7 @@ package com.osma.app.media
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.util.Log
 import com.osma.app.constants.PlaybackConstants
 import com.osma.app.data.auth.SecureSessionStore
@@ -26,10 +27,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Gestiona descargas permanentes etiquetadas (MP3/M4A en carpeta elegida o `Música/OSMA`),
@@ -81,6 +86,10 @@ class AudioOfflineStore(
     val preloadedIds: StateFlow<Set<String>> = _preloadedIds.asStateFlow()
 
     private val downloadQueue = Channel<DownloadRequest>(Channel.UNLIMITED)
+    private val workerReleased = Channel<Unit>(Channel.CONFLATED)
+    private val activeDownloadWorkers = AtomicInteger(0)
+    private val cpuWorkMutex = Mutex()
+    private val indexMutex = Mutex()
     private var queuedTotal = 0
     private var queuedCompleted = 0
 
@@ -193,8 +202,15 @@ class AudioOfflineStore(
             return true
         }
         val result = runCatching {
+            val profile = networkMonitor.bandwidthProfile.value
             val stream = repository.resolveTrackStream(track, quality)
-            val downloaded = StreamFileDownloader.download(stream, preloadsDir, track.id) {}
+            val downloaded = StreamFileDownloader.download(
+                stream = stream,
+                targetDir = preloadsDir,
+                videoId = track.id,
+                progressiveConcurrency = profile.progressiveChunkConcurrency,
+                hlsConcurrency = profile.hlsSegmentConcurrency
+            ) {}
             val entry = PreloadEntry(
                 file = downloaded.file,
                 isHls = downloaded.isHls,
@@ -271,7 +287,34 @@ class AudioOfflineStore(
     private fun startDownloadWorker() {
         scope.launch {
             for (request in downloadQueue) {
-                processDownloadRequest(request)
+                while (activeDownloadWorkers.get() >= networkMonitor.bandwidthProfile.value.downloadTrackWorkers) {
+                    workerReleased.receive()
+                }
+                activeDownloadWorkers.incrementAndGet()
+                scope.launch {
+                    try {
+                        processDownloadRequest(request)
+                    } finally {
+                        activeDownloadWorkers.decrementAndGet()
+                        workerReleased.trySend(Unit)
+                    }
+                }
+            }
+        }
+    }
+
+    // Serializa el trabajo intensivo de CPU en prioridad baja para evitar calentamiento y lag.
+    private suspend fun <T> runCoolCpuWork(block: suspend () -> T): T = cpuWorkMutex.withLock {
+        withContext(Dispatchers.Default) {
+            val tid = Process.myTid()
+            val previousPriority = runCatching { Process.getThreadPriority(tid) }.getOrNull()
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+            try {
+                block()
+            } finally {
+                if (previousPriority != null) {
+                    runCatching { Process.setThreadPriority(previousPriority) }
+                }
             }
         }
     }
@@ -289,18 +332,27 @@ class AudioOfflineStore(
                 stream = repository.resolveTrackStream(track, AudioQuality.NORMAL)
             }
 
+            val profile = networkMonitor.bandwidthProfile.value
             val dlWeight = if (request.format == DownloadFormat.MP3) 0.68f else 0.85f
-            val rawDownloaded = StreamFileDownloader.download(stream, trackStagingDir, track.id) { fraction ->
+            val rawDownloaded = StreamFileDownloader.download(
+                stream = stream,
+                targetDir = trackStagingDir,
+                videoId = track.id,
+                progressiveConcurrency = profile.progressiveChunkConcurrency,
+                hlsConcurrency = profile.hlsSegmentConcurrency
+            ) { fraction ->
                 updateProgress(track.id, track.title, fraction * dlWeight, "Descargando")
             }
 
             updateProgress(track.id, track.title, dlWeight + 0.04f, "Preparando audio")
-            val remuxed = AudioContainerRemuxer.remuxToStandardContainer(
-                downloaded = rawDownloaded,
-                streamMimeType = stream.mimeType,
-                stagingDir = trackStagingDir,
-                videoId = track.id
-            )
+            val remuxed = runCoolCpuWork {
+                AudioContainerRemuxer.remuxToStandardContainer(
+                    downloaded = rawDownloaded,
+                    streamMimeType = stream.mimeType,
+                    stagingDir = trackStagingDir,
+                    videoId = track.id
+                )
+            }
 
             val finalContainerFile: File
             val finalExt: String
@@ -310,17 +362,19 @@ class AudioOfflineStore(
             if (request.format == DownloadFormat.MP3 && !remuxed.isHlsFallback) {
                 val pcmFile = File(trackStagingDir, "${track.id}.pcm")
                 val mp3File = File(trackStagingDir, "${track.id}.mp3")
-                val decoded = AudioPcmDecoder.decodeToPcmFile(remuxed.file, pcmFile) { fraction ->
-                    updateProgress(track.id, track.title, 0.72f + (fraction * 0.14f), "Convirtiendo a MP3")
+                runCoolCpuWork {
+                    val decoded = AudioPcmDecoder.decodeToPcmFile(remuxed.file, pcmFile) { fraction ->
+                        updateProgress(track.id, track.title, 0.72f + (fraction * 0.14f), "Convirtiendo a MP3")
+                    }
+                    updateProgress(track.id, track.title, 0.88f, "Codificando MP3")
+                    repository.encodePcmToMp3File(
+                        pcmPath = decoded.pcmFile.absolutePath,
+                        mp3Path = mp3File.absolutePath,
+                        sampleRate = decoded.sampleRate,
+                        channels = decoded.channels,
+                        quality = request.quality
+                    )
                 }
-                updateProgress(track.id, track.title, 0.88f, "Codificando MP3")
-                repository.encodePcmToMp3File(
-                    pcmPath = decoded.pcmFile.absolutePath,
-                    mp3Path = mp3File.absolutePath,
-                    sampleRate = decoded.sampleRate,
-                    channels = decoded.channels,
-                    quality = request.quality
-                )
                 pcmFile.delete()
                 finalContainerFile = mp3File
                 finalExt = DownloadFormat.MP3.extension
@@ -335,7 +389,7 @@ class AudioOfflineStore(
 
             updateProgress(track.id, track.title, 0.94f, "Guardando metadatos")
             val taggedMeta = runCatching {
-                repository.prepareAndTagDownload(finalContainerFile.absolutePath, track)
+                runCoolCpuWork { repository.prepareAndTagDownload(finalContainerFile.absolutePath, track) }
             }.onFailure { error ->
                 Log.w(PlaybackConstants.LOG_TAG, "Usando metadatos base para ${track.id}", error)
             }.getOrNull()
@@ -378,9 +432,11 @@ class AudioOfflineStore(
                 fileName = exported.fileName,
                 displayFolder = exported.displayFolder
             )
-            val updated = listOf(entry) + _downloadedTracks.value.filterNot { it.track.id == track.id }
-            _downloadedTracks.value = updated
-            persistDownloadsIndex(updated)
+            indexMutex.withLock {
+                val updated = listOf(entry) + _downloadedTracks.value.filterNot { it.track.id == track.id }
+                _downloadedTracks.value = updated
+                persistDownloadsIndex(updated)
+            }
             updateProgress(track.id, track.title, 1f, "Listo")
             _completionNotice.value = "Descarga lista: ${exported.fileName}"
         } catch (error: Exception) {
@@ -423,12 +479,13 @@ class AudioOfflineStore(
             .ifBlank { "cancion_osma" }
 
     private fun evictExcessPreloads(protectedIds: Set<String>) {
-        if (preloadEntries.size <= PlaybackConstants.MAX_TEMP_PRELOAD_TRACKS) return
+        val maxEntries = maxOf(PlaybackConstants.MAX_TEMP_PRELOAD_TRACKS, protectedIds.size + 4)
+        if (preloadEntries.size <= maxEntries) return
         val candidates = preloadEntries.entries
             .filter { it.key !in protectedIds }
             .sortedBy { it.value.lastUsedMs }
         for ((id, entry) in candidates) {
-            if (preloadEntries.size <= PlaybackConstants.MAX_TEMP_PRELOAD_TRACKS) break
+            if (preloadEntries.size <= maxEntries) break
             if (entry.isHls) entry.file.parentFile?.deleteRecursively() else entry.file.delete()
             preloadEntries.remove(id)
         }

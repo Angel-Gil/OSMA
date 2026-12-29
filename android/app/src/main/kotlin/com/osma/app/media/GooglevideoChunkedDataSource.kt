@@ -1,6 +1,7 @@
 package com.osma.app.media
 
 import android.net.Uri
+import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -10,9 +11,15 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import com.osma.app.constants.PlaybackConstants
+import com.osma.app.domain.model.BandwidthProfile
+import com.osma.app.domain.model.BandwidthTurboPolicy
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
+import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
  * DataSource de Media3 que inyecta el User-Agent del cliente InnerTube y lee streams
@@ -21,11 +28,13 @@ import java.net.UnknownHostException
 @OptIn(UnstableApi::class)
 class GooglevideoChunkedDataSource(
     private val headerRegistry: StreamHeaderRegistry,
-    private val upstream: HttpDataSource
+    private val upstream: HttpDataSource,
+    private val bandwidthProfileProvider: () -> BandwidthProfile = { BandwidthTurboPolicy.NORMAL }
 ) : DataSource {
 
     class Factory(
-        private val headerRegistry: StreamHeaderRegistry
+        private val headerRegistry: StreamHeaderRegistry,
+        private val bandwidthProfileProvider: () -> BandwidthProfile = { BandwidthTurboPolicy.NORMAL }
     ) : DataSource.Factory {
         private val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -33,8 +42,13 @@ class GooglevideoChunkedDataSource(
             .setReadTimeoutMs(PlaybackConstants.HTTP_READ_TIMEOUT_MS)
 
         override fun createDataSource(): DataSource =
-            GooglevideoChunkedDataSource(headerRegistry, httpFactory.createDataSource())
+            GooglevideoChunkedDataSource(headerRegistry, httpFactory.createDataSource(), bandwidthProfileProvider)
     }
+
+    private data class PrefetchedChunk(
+        val startOffset: Long,
+        val bytes: ByteArray
+    )
 
     private var activeUrl: String = ""
     private var passthroughMode: Boolean = false
@@ -46,6 +60,10 @@ class GooglevideoChunkedDataSource(
     private var readChunkBytes: Long = 0L
     private var requestHeaders: Map<String, String> = emptyMap()
     private var requestFlags: Int = 0
+    private var activeMemoryChunk: ByteArray? = null
+    private var activeMemoryOffset: Int = 0
+    private var prefetchFuture: Future<PrefetchedChunk?>? = null
+    private var prefetchStartOffset: Long = -1L
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -94,8 +112,28 @@ class GooglevideoChunkedDataSource(
             if (end != null && logicalPosition >= end) {
                 return C.RESULT_END_OF_INPUT
             }
+            val memoryBytes = activeMemoryChunk
+            if (memoryBytes != null) {
+                val remaining = memoryBytes.size - activeMemoryOffset
+                if (remaining > 0) {
+                    val toCopy = minOf(length, remaining)
+                    System.arraycopy(memoryBytes, activeMemoryOffset, buffer, offset, toCopy)
+                    activeMemoryOffset += toCopy
+                    logicalPosition += toCopy.toLong()
+                    readChunkBytes += toCopy.toLong()
+                    if (activeMemoryOffset >= memoryBytes.size) {
+                        activeMemoryChunk = null
+                        activeMemoryOffset = 0
+                    }
+                    return toCopy
+                } else {
+                    activeMemoryChunk = null
+                    activeMemoryOffset = 0
+                }
+            }
             if (!upstreamOpened) {
                 openNextChunk()
+                continue
             }
 
             val bytesRead = try {
@@ -103,6 +141,7 @@ class GooglevideoChunkedDataSource(
             } catch (error: IOException) {
                 if (isRetryableNetworkFailure(error) && switchHostOnce()) {
                     closeUpstreamQuietly()
+                    cancelPrefetch()
                     openNextChunk()
                     continue
                 }
@@ -132,6 +171,9 @@ class GooglevideoChunkedDataSource(
     override fun close() {
         passthroughMode = false
         activeUrl = ""
+        cancelPrefetch()
+        activeMemoryChunk = null
+        activeMemoryOffset = 0
         closeUpstreamQuietly()
     }
 
@@ -172,10 +214,11 @@ class GooglevideoChunkedDataSource(
     }
 
     private fun openNextChunk() {
+        val profile = bandwidthProfileProvider()
         val chunkSize = if (logicalPosition == 0L) {
             PlaybackConstants.FIRST_CHUNK_BYTES
         } else {
-            PlaybackConstants.NEXT_CHUNK_BYTES
+            profile.streamingNextChunkBytes
         }
         val end = logicalEndExclusive
         val chunkEndExclusive = if (end != null) {
@@ -183,6 +226,18 @@ class GooglevideoChunkedDataSource(
         } else {
             logicalPosition + chunkSize
         }
+
+        // Si el bloque k+1 ya fue pre-leído en RAM, se sirve de inmediato sin espera de red.
+        val ready = consumeMatchingPrefetch(logicalPosition)
+        if (ready != null && ready.bytes.isNotEmpty()) {
+            activeMemoryChunk = ready.bytes
+            activeMemoryOffset = 0
+            expectedChunkBytes = ready.bytes.size.toLong()
+            readChunkBytes = 0L
+            scheduleReadAhead(logicalPosition + ready.bytes.size.toLong(), profile)
+            return
+        }
+
         val chunkEndInclusive = (chunkEndExclusive - 1L).coerceAtLeast(logicalPosition)
         expectedChunkBytes = (chunkEndInclusive - logicalPosition) + 1L
         readChunkBytes = 0L
@@ -204,15 +259,72 @@ class GooglevideoChunkedDataSource(
             try {
                 upstream.open(chunkSpec)
                 upstreamOpened = true
+                scheduleReadAhead(chunkEndExclusive, profile)
                 return
             } catch (error: IOException) {
                 closeUpstreamQuietly()
+                cancelPrefetch()
                 if (isRetryableNetworkFailure(error) && switchHostOnce()) {
                     continue
                 }
                 throw error
             }
         }
+    }
+
+    private fun consumeMatchingPrefetch(expectedStart: Long): PrefetchedChunk? {
+        val future = prefetchFuture ?: return null
+        val startOffset = prefetchStartOffset
+        prefetchFuture = null
+        prefetchStartOffset = -1L
+        if (startOffset != expectedStart) {
+            future.cancel(true)
+            return null
+        }
+        return runCatching { future.get() }.getOrNull()
+    }
+
+    private fun scheduleReadAhead(nextStartOffset: Long, profile: BandwidthProfile) {
+        cancelPrefetch()
+        if (!profile.enableStreamingReadAhead) return
+        val end = logicalEndExclusive
+        if (end != null && nextStartOffset >= end) return
+        val urlSnapshot = activeUrl
+        if (urlSnapshot.isEmpty()) return
+        val nextSize = profile.streamingNextChunkBytes
+        val nextEndExclusive = if (end != null) minOf(nextStartOffset + nextSize, end) else nextStartOffset + nextSize
+        val nextEndInclusive = (nextEndExclusive - 1L).coerceAtLeast(nextStartOffset)
+        val userAgent = requestHeaders["User-Agent"]
+        prefetchStartOffset = nextStartOffset
+        prefetchFuture = READ_AHEAD_EXECUTOR.submit<PrefetchedChunk?> {
+            runCatching {
+                val targetUrl = GooglevideoUrlHelper.appendRangeQuery(urlSnapshot, nextStartOffset, nextEndInclusive)
+                val connection = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = PlaybackConstants.HTTP_CONNECT_TIMEOUT_MS
+                    readTimeout = PlaybackConstants.HTTP_READ_TIMEOUT_MS
+                    instanceFollowRedirects = true
+                    setRequestProperty("Connection", "keep-alive")
+                    if (!userAgent.isNullOrBlank()) setRequestProperty("User-Agent", userAgent)
+                }
+                try {
+                    if (connection.responseCode !in 200..299) {
+                        connection.disconnect()
+                        return@runCatching null
+                    }
+                    val bytes = connection.inputStream.use { it.readBytes() }
+                    if (bytes.isEmpty()) null else PrefetchedChunk(nextStartOffset, bytes)
+                } catch (_: Exception) {
+                    connection.disconnect()
+                    null
+                }
+            }.getOrNull()
+        }
+    }
+
+    private fun cancelPrefetch() {
+        prefetchFuture?.cancel(true)
+        prefetchFuture = null
+        prefetchStartOffset = -1L
     }
 
     private fun buildHeaders(
@@ -241,6 +353,18 @@ class GooglevideoChunkedDataSource(
         if (upstreamOpened) {
             upstreamOpened = false
             runCatching { upstream.close() }
+        }
+    }
+
+    companion object {
+        private val READ_AHEAD_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
+            Thread {
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+                runnable.run()
+            }.apply {
+                isDaemon = true
+                name = "osma-stream-readahead"
+            }
         }
     }
 }

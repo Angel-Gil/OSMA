@@ -31,7 +31,8 @@ import kotlinx.coroutines.launch
 class PlaybackExtrasCoordinator(
     private val repository: MusicRepository,
     private val queueManager: QueuePlaybackManager,
-    private val sessionStore: SecureSessionStore
+    private val sessionStore: SecureSessionStore,
+    private val networkMonitor: NetworkMonitor
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _extrasState = MutableStateFlow(
@@ -46,7 +47,12 @@ class PlaybackExtrasCoordinator(
 
     private var activeTrackId: String? = null
     private var fetchJob: Job? = null
+    private var prewarmLyricsJob: Job? = null
     private var translateJob: Job? = null
+    private val lyricsCache = object : LinkedHashMap<String, LyricsData>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsData>?): Boolean =
+            size > MAX_LYRICS_CACHE_ENTRIES
+    }
     private val triggeredSkipStarts = mutableSetOf<Long>()
     private var scrobbledTrackId: String? = null
     private var accumulatedPlayMs: Long = 0L
@@ -202,6 +208,7 @@ class PlaybackExtrasCoordinator(
 
     fun release() {
         fetchJob?.cancel()
+        prewarmLyricsJob?.cancel()
         translateJob?.cancel()
         scope.cancel()
     }
@@ -232,6 +239,7 @@ class PlaybackExtrasCoordinator(
 
     private fun onTrackChanged(track: Track) {
         fetchJob?.cancel()
+        prewarmLyricsJob?.cancel()
         translateJob?.cancel()
         scrobbledTrackId = null
         accumulatedPlayMs = 0L
@@ -262,12 +270,17 @@ class PlaybackExtrasCoordinator(
             launch(Dispatchers.IO) { repository.recordHistory(track) }
             val lyricsJob = launch {
                 try {
-                    val lyrics = repository.getLyrics(
+                    val cachedLyrics = synchronized(lyricsCache) { lyricsCache[track.id] }
+                    val lyrics = cachedLyrics ?: repository.getLyrics(
                         videoId = track.id,
                         title = track.title,
                         artist = track.artistDisplay,
                         durationSeconds = track.durationSeconds
-                    )
+                    ).also { fetched ->
+                        if (fetched.lines.isNotEmpty()) {
+                            synchronized(lyricsCache) { lyricsCache[track.id] = fetched }
+                        }
+                    }
                     if (activeTrackId == track.id) {
                         _extrasState.update { it.copy(lyrics = lyrics, isLoadingLyrics = false) }
                         if (_extrasState.value.lyricsAppearance.showTranslation && lyrics.lines.isNotEmpty()) {
@@ -291,6 +304,39 @@ class PlaybackExtrasCoordinator(
             }
             lyricsJob.join()
             sponsorJob.join()
+            scheduleUpcomingLyricsPrewarm(track.id)
+        }
+    }
+
+    private fun scheduleUpcomingLyricsPrewarm(expectedActiveId: String) {
+        val count = networkMonitor.bandwidthProfile.value.prewarmArtworkAndLyricsCount
+        if (count <= 0) return
+        val snapshot = queueManager.state.value
+        if (snapshot.currentIndex < 0) return
+        val upcoming = snapshot.queue
+            .drop(snapshot.currentIndex + 1)
+            .take(count)
+            .filterNot { DeviceAudioScanner.isDeviceTrack(it.id) }
+        if (upcoming.isEmpty()) return
+        prewarmLyricsJob?.cancel()
+        prewarmLyricsJob = scope.launch(Dispatchers.IO) {
+            for (nextTrack in upcoming) {
+                if (activeTrackId != expectedActiveId) break
+                val alreadyCached = synchronized(lyricsCache) { lyricsCache.containsKey(nextTrack.id) }
+                if (alreadyCached) continue
+                runCatching {
+                    repository.getLyrics(
+                        videoId = nextTrack.id,
+                        title = nextTrack.title,
+                        artist = nextTrack.artistDisplay,
+                        durationSeconds = nextTrack.durationSeconds
+                    )
+                }.getOrNull()?.let { fetched ->
+                    if (fetched.lines.isNotEmpty()) {
+                        synchronized(lyricsCache) { lyricsCache[nextTrack.id] = fetched }
+                    }
+                }
+            }
         }
     }
 
@@ -320,5 +366,9 @@ class PlaybackExtrasCoordinator(
         scope.launch(Dispatchers.IO) {
             ListenBrainzScrobbler.submitListen(token, track, startedAt)
         }
+    }
+
+    companion object {
+        private const val MAX_LYRICS_CACHE_ENTRIES = 16
     }
 }

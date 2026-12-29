@@ -52,7 +52,9 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         val container = (application as OsmaApplication).container
         val queueManager = container.queuePlaybackManager
-        val chunkedFactory = GooglevideoChunkedDataSource.Factory(queueManager.headerRegistry)
+        val chunkedFactory = GooglevideoChunkedDataSource.Factory(queueManager.headerRegistry) {
+            container.networkMonitor.bandwidthProfile.value
+        }
         val cachedFactory = AudioDiskCache.buildCachedDataSourceFactory(this, chunkedFactory)
         val unifiedFactory = DefaultDataSource.Factory(this, cachedFactory)
         val sourceFactory = AdaptiveMediaSourceFactory(unifiedFactory)

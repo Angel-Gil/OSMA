@@ -1,5 +1,7 @@
 package com.osma.app
 
+import com.osma.app.domain.model.CollectionSummary
+import com.osma.app.domain.model.CollectionType
 import com.osma.app.domain.model.EntityReference
 import com.osma.app.domain.model.HomeShelf
 import com.osma.app.domain.model.TopicTrackHelper
@@ -89,5 +91,67 @@ class TopicTrackHelperTest {
         val input = listOf(track("n1", false), track("t1", true), track("n2", false))
         val result = TopicTrackHelper.prioritizeTopicTracks(input, random = null, preferTopic = false)
         assertEquals(listOf("n1", "t1", "n2"), result.map { it.id })
+    }
+
+    @Test
+    fun buildQuickPicksHero_excludesPreviouslyShownTracksWhenFreshExist() {
+        val oldIds = setOf("old1", "old2", "old3", "old4", "old5", "old6")
+        val shelves = listOf(
+            HomeShelf(
+                title = "Base",
+                tracks = oldIds.map { track(it, true) } + (1..6).map { track("new$it", true) },
+                collections = emptyList()
+            )
+        )
+        val hero = TopicTrackHelper.buildQuickPicksHero(
+            shelves = shelves,
+            extraSeeds = emptyList(),
+            random = Random(99),
+            preferTopic = true,
+            maxCount = 6,
+            excludeIds = oldIds
+        )
+        assertEquals(6, hero.size)
+        assertTrue(hero.none { it.id in oldIds })
+    }
+
+    @Test
+    fun mergeDiverseShelves_replacesSeenTracksAndCollectionsWithoutDuplicates() {
+        fun col(id: String) = CollectionSummary(id, null, "Mix $id", "", CollectionType.MIX, emptyList())
+        val base = listOf(
+            HomeShelf(
+                title = "Selección rápida",
+                tracks = listOf(track("old1", true), track("old2", true)),
+                collections = emptyList()
+            ),
+            HomeShelf(
+                title = "Mixes",
+                tracks = emptyList(),
+                collections = listOf(col("mold1"), col("mold2"))
+            )
+        )
+        val discovery = listOf(
+            HomeShelf(
+                title = "Energía",
+                tracks = listOf(track("fresh1", true), track("fresh2", true), track("fresh3", true)),
+                collections = listOf(col("mfresh1"), col("mfresh2"))
+            )
+        )
+        val merged = TopicTrackHelper.mergeDiverseShelves(
+            baseShelves = base,
+            discoveryShelves = discovery,
+            radioTracks = listOf(track("radio1", true)),
+            excludeTrackIds = setOf("old1", "old2"),
+            excludeCollectionIds = setOf("mold1", "mold2"),
+            random = Random(12),
+            preferTopic = true
+        )
+        val quickShelf = merged.first { it.title == "Selección rápida" }
+        assertEquals(2, quickShelf.tracks.size)
+        assertTrue(quickShelf.tracks.none { it.id in setOf("old1", "old2") })
+        val mixesShelf = merged.first { it.title == "Mixes" }
+        assertEquals(setOf("mfresh1", "mfresh2"), mixesShelf.collections.map { it.browseId }.toSet())
+        val allTrackIds = merged.flatMap { it.tracks }.map { it.id }
+        assertEquals(allTrackIds.size, allTrackIds.toSet().size)
     }
 }

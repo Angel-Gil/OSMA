@@ -62,6 +62,7 @@ class AppContainer(context: Context) {
         equalizerController = audioEqualizerController
     )
     val queuePreloader = QueuePreloader(
+        appContext = appContext,
         queueManager = queuePlaybackManager,
         offlineStore = audioOfflineStore,
         networkMonitor = networkMonitor,
@@ -70,7 +71,8 @@ class AppContainer(context: Context) {
     val playbackExtrasCoordinator = PlaybackExtrasCoordinator(
         repository = musicRepository,
         queueManager = queuePlaybackManager,
-        sessionStore = sessionStore
+        sessionStore = sessionStore,
+        networkMonitor = networkMonitor
     )
 
     private val _incomingAction = MutableStateFlow<AppIncomingAction?>(null)
